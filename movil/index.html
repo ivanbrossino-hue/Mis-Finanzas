@@ -38,7 +38,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link rel="stylesheet" href="styles.css?v=38">
+<link rel="stylesheet" href="styles.css?v=39">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <style>
   /* Íconos de tema: sol en oscuro, luna en claro (lo que vas a activar al tocar) */
@@ -49,17 +49,65 @@
 
 <!-- ===== Pantalla de login ===== -->
 <div id="loginGate" class="login-gate" style="display:none">
-  <div class="login-card card">
-    <img src="logo.png" alt="" width="64" height="64">
-    <h1>Mis Finanzas</h1>
-    <p id="loginGateMsg">Iniciá sesión para ver tus datos en cualquier dispositivo.</p>
+ <div class="lg-split">
+  <section class="lg-form">
+   <div class="lg-form-in">
+    <div class="lg-brand"><img src="logo.png" alt="" width="40" height="40"><span>Mis Finanzas</span></div>
+    <h1 class="lg-title" id="loginGateMsg">Ingresá a tu cuenta o probá como invitado.</h1>
     <button class="btn-google" id="loginGoogleBtn">
       <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.66-.22-2.45H12v4.63h6.48c-.28 1.5-1.13 2.78-2.4 3.63v3.02h3.89c2.28-2.1 3.55-5.2 3.55-8.83z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.08 7.94-2.9l-3.89-3.02c-1.08.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.93H1.28v3.1C3.25 21.3 7.28 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.3c-.24-.72-.38-1.49-.38-2.3s.14-1.58.38-2.3V6.6H1.28C.47 8.24 0 10.06 0 12s.47 3.76 1.28 5.4z"/><path fill="#EA4335" d="M12 4.77c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0 7.28 0 3.25 2.7 1.28 6.6l4.02 3.1C6.24 6.87 8.88 4.77 12 4.77z"/></svg>
       Iniciar sesión con Google
     </button>
     <button class="btn-invitado" id="loginInvitadoBtn" type="button">Continuar como invitado</button>
-    <p class="login-note sub">Con Google, tus datos siguen a cualquier dispositivo. Como invitado quedan solo en este — podés vincularlos a tu cuenta más adelante.</p>
-  </div>
+    <p class="lg-note">Con Google, tus datos siguen a cualquier dispositivo. Como invitado quedan solo en este — podés vincularlos a tu cuenta más adelante.</p>
+   </div>
+  </section>
+
+  <!-- Ilustración decorativa (solo PC): un dashboard en miniatura con números de ejemplo -->
+  <aside class="lg-art" aria-hidden="true">
+   <span class="lg-line lg-v2"></span>
+   <span class="lg-line lg-h1"></span><span class="lg-line lg-h2"></span><span class="lg-line lg-h3"></span>
+   <div class="lg-quote">
+    <p>Sabé en qué se te va la plata, sin planillas.</p>
+    <div class="lg-quote-by"><b>— Mis Finanzas</b><small>Gastos, ingresos y deudas en un solo lugar</small></div>
+   </div>
+   <div class="lg-mock">
+    <div class="lg-side">
+     <div class="lg-side-brand"><i></i>Mis Finanzas</div>
+     <div class="lg-nav on"><i></i>Inicio</div>
+     <div class="lg-nav"><i></i>Gastos</div>
+     <div class="lg-nav"><i></i>Deudas</div>
+     <div class="lg-nav"><i></i>Historial</div>
+     <div class="lg-nav"><i></i>Analíticas</div>
+    </div>
+    <div class="lg-main">
+     <div class="lg-top">Resumen</div>
+     <div class="lg-cards">
+      <div class="lg-stat"><small>Te queda este mes</small><b>$ 430.000</b><em>▲ 66% usado de tus ingresos</em></div>
+      <div class="lg-stat"><small>Ingresos</small><b>$ 1.250.000</b><em>Total que entra este mes</em></div>
+      <div class="lg-stat"><small>Gastos</small><b>$ 820.000</b><em>Incluye cuotas pagadas</em></div>
+     </div>
+     <div class="lg-chart">
+      <div class="lg-chart-h"><b>Evolución</b><small>Últimos 12 meses</small></div>
+      <svg viewBox="0 0 600 120" preserveAspectRatio="none">
+       <defs><linearGradient id="lgG" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--c7);stop-opacity:.38"/><stop offset="1" style="stop-color:var(--c7);stop-opacity:0"/></linearGradient></defs>
+       <path d="M0,34 C80,32 160,36 240,32 S400,30 480,34 S560,32 600,30" fill="none" stroke="var(--c1)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+       <path d="M0,92 C40,90 70,94 110,88 S170,100 210,94 S280,38 320,60 S380,98 420,93 S500,90 540,96 S580,92 600,90 L600,120 L0,120 Z" fill="url(#lgG)"/>
+       <path d="M0,92 C40,90 70,94 110,88 S170,100 210,94 S280,38 320,60 S380,98 420,93 S500,90 540,96 S580,92 600,90" fill="none" stroke="var(--c7)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+     </div>
+     <div class="lg-list">
+      <div class="lg-row head"><span>Concepto</span><span>Categoría</span><span>Monto</span></div>
+      <div class="lg-row"><span>Supermercado</span><span>Alimentación</span><span>$ 48.000</span></div>
+      <div class="lg-row"><span>Alquiler</span><span>Vivienda</span><span>$ 350.000</span></div>
+      <div class="lg-row"><span>Nafta</span><span>Transporte</span><span>$ 25.000</span></div>
+      <div class="lg-row"><span>Farmacia</span><span>Salud</span><span>$ 12.500</span></div>
+      <div class="lg-row"><span>Streaming</span><span>Entretenimiento</span><span>$ 6.000</span></div>
+     </div>
+    </div>
+   </div>
+  </aside>
+ </div>
 </div>
 
 <div id="appRoot" class="shell">

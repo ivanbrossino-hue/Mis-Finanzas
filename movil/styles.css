@@ -421,14 +421,60 @@ svg { flex-shrink: 0; }
 @keyframes confFall { to { transform: translateY(105vh) rotate(720deg); opacity: 0; } }
 
 /* ---------- Login ---------- */
-.login-gate { position: fixed; inset: 0; z-index: 350; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--bgimg); background-color: var(--bgsolid); }
-.login-card { width: 100%; max-width: 380px; padding: 34px 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: 30px; }
-.login-card img { margin-bottom: 8px; border-radius: 18px; }
-.login-card h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
-.login-card p { margin: 4px 0 18px; color: var(--muted); font-size: 14px; font-weight: 600; line-height: 1.5; }
-.login-card .login-note { margin: 14px 0 0; font-size: 12px; }
-.btn-google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; background: #fff; color: #1f1f1f; font-weight: 700; font-size: 15px; border: 0; border-radius: 24px; height: 52px; }
-.btn-invitado { width: 100%; margin-top: 10px; background: var(--glass2); color: var(--text); font-weight: 700; font-size: 15px; border: 1px solid var(--glassb); border-radius: 24px; height: 52px; }
+/* Pantalla dividida: formulario a la izquierda y, en PC, un dashboard en miniatura a la derecha.
+   En celular (< 900px) la ilustración se oculta y queda solo el formulario centrado. */
+.login-gate { position: fixed; inset: 0; z-index: 350; display: flex; background: var(--bgimg); background-color: var(--bgsolid); overflow-y: auto; }
+.lg-split { width: 100%; min-height: 100%; display: grid; grid-template-columns: 1fr; }
+.lg-form { display: flex; align-items: center; justify-content: center; padding: 28px 22px; }
+.lg-form-in { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.lg-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-weight: 800; font-size: 22px; letter-spacing: -0.02em; }
+.lg-brand img { border-radius: 12px; }
+.lg-title { margin: 0 0 8px; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.3; }
+.lg-note { margin: 14px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.btn-google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; background: #fff; color: #1f1f1f; font-weight: 700; font-size: 14.5px; border: 1px solid var(--glassb); border-radius: 12px; height: 46px; }
+.btn-invitado { width: 100%; background: var(--glass2); color: var(--text); font-weight: 700; font-size: 14.5px; border: 1px solid var(--glassb); border-radius: 12px; height: 46px; }
+
+.lg-art { display: none; }
+@media (min-width: 900px) {
+  .lg-split { grid-template-columns: 3fr 2fr; }
+  .lg-art { display: block; position: relative; overflow: hidden; border-left: 1px solid var(--glassb); }
+}
+/* Líneas finas de cuadrícula que cruzan el panel */
+.lg-line { position: absolute; background: var(--glassb); }
+.lg-v2 { top: 0; bottom: 0; left: 26px; width: 1px; }
+.lg-h1 { left: 0; right: 0; top: 156px; height: 1px; }
+.lg-h2 { left: 0; right: 0; top: 180px; height: 1px; }
+.lg-h3 { left: 0; right: 0; bottom: 110px; height: 1px; }
+.lg-quote { position: absolute; left: 46px; right: 40px; top: 0; height: 156px; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+.lg-quote p { margin: 0; font-size: clamp(17px, 1.5vw, 22px); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
+.lg-quote-by { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.lg-quote-by b { font-weight: 700; }
+.lg-quote-by small { color: var(--muted); font-weight: 600; }
+/* El dashboard es más ancho que el panel a propósito: se "corta" por la derecha, como en la referencia */
+.lg-mock { position: absolute; left: 46px; top: 204px; bottom: 134px; width: 980px; display: flex; overflow: hidden; border: 1px solid var(--glassb); border-radius: 16px; background: var(--bgsolid); box-shadow: var(--shadow); font-size: 10px; }
+.lg-side { width: 150px; flex: none; padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--glassb); }
+.lg-side-brand { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-weight: 800; font-size: 11px; }
+.lg-side-brand i, .lg-nav i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--muted); opacity: .7; }
+.lg-side-brand i { background: var(--accent); opacity: 1; }
+.lg-nav { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 7px; color: var(--muted); font-weight: 700; }
+.lg-nav.on { background: var(--glass2); color: var(--text); }
+.lg-nav.on i { background: var(--accent); opacity: 1; }
+.lg-main { flex: 1; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.lg-top { font-weight: 800; font-size: 11px; }
+.lg-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.lg-stat, .lg-chart, .lg-list { border: 1px solid var(--glassb); border-radius: 10px; background: var(--glass); }
+.lg-stat { padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.lg-stat small { color: var(--muted); font-weight: 700; font-size: 9px; }
+.lg-stat b { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; }
+.lg-stat em { font-style: normal; font-size: 8.5px; color: var(--okt); font-weight: 700; }
+.lg-chart { padding: 10px 12px; }
+.lg-chart-h { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.lg-chart-h small { color: var(--muted); font-weight: 600; }
+.lg-chart svg { display: block; width: 100%; height: 120px; }
+.lg-list { overflow: hidden; }
+.lg-row { display: grid; grid-template-columns: 2fr 1.4fr 1fr; padding: 8px 12px; border-top: 1px solid var(--glassb); font-weight: 600; font-size: 9.5px; }
+.lg-row.head { border-top: 0; color: var(--muted); font-weight: 800; }
+.lg-row span:last-child { text-align: right; }
 .btn-conectar-google { background: var(--accent); color: var(--onaccent); font-weight: 800; font-size: 13px; border: 0; border-radius: 20px; height: 40px; padding: 0 16px; white-space: nowrap; }
 .login-error { color: var(--badt); font-size: 12.5px; margin-top: 12px; min-height: 16px; }
 
