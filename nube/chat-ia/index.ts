@@ -26,6 +26,11 @@
 //  Si un proveedor falla por cuota, créditos o caída, queda "enfriado" un rato (se salta sin esperar) y
 //  se pasa al siguiente. Si la respuesta llega vacía/bloqueada o se corta antes de empezar, se reintenta
 //  con el resto de la cadena. Secrets extra: GROQ_API_KEY, GROQ_MODEL (por defecto llama-3.3-70b-versatile).
+//  VELOCIDAD: ante un error (503 "alta demanda", 429, timeout) NO se reintenta el mismo modelo: se pasa
+//  enseguida al siguiente y el que falló queda en pausa un rato. Si un modelo no empieza a contestar en
+//  GEMINI_PRIMER_BYTE_MS (7 s por defecto) se lo corta. Modelo principal por defecto: gemini-3.6-flash.
+//  OPENROUTER (opcional): si hay OPENROUTER_API_KEY se suma otro eslabón con su función Model Fallbacks
+//  (lista `models`, en OPENROUTER_MODELS) y ruteo por latencia; va antes de Groq.
 //  Si Gemini contesta "alta demanda" (503/429) se reintenta y, si sigue, se prueban los modelos de
 //  respaldo (GEMINI_FALLBACK_MODELS, por defecto gemini-3.6-flash,gemini-3.5-flash-lite).
 //  Secrets: GEMINI_API_KEY, GEMINI_MODEL (opcional), GEMINI_THINKING (opcional: low | medium |
@@ -39,8 +44,14 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const CLAUDE_MODEL = Deno.env.get("CLAUDE_MODEL") || "claude-sonnet-5-5";
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
-const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash";
-const GEMINI_THINKING = (Deno.env.get("GEMINI_THINKING") ?? "low").trim();
+const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-3.6-flash";
+// Nivel de "pensar": si no se fija, 'minimal' para los modelos rápidos y 'low' para el resto (menos pensar = más rápido)
+const GEMINI_THINKING = (Deno.env.get("GEMINI_THINKING") ?? "").trim();
+const GEMINI_PRIMER_BYTE_MS = Number(Deno.env.get("GEMINI_PRIMER_BYTE_MS")) || 7000;
+function thinkingDe(modelo: string): string {
+  if (GEMINI_THINKING) return GEMINI_THINKING;
+  return /3\.8/.test(modelo) ? "low" : "minimal";
+}
 const AI_PROVIDER = (Deno.env.get("AI_PROVIDER") ?? "").trim().toLowerCase();
 // Gemini es el motor principal si hay clave (salvo que se fuerce Claude con AI_PROVIDER=claude)
 function usaGemini(): boolean { return !!GEMINI_API_KEY && AI_PROVIDER !== "claude"; }
@@ -68,7 +79,7 @@ function msEnfriamiento(status: number, detalle: string, retryAfter: string | nu
     if (Number.isFinite(ra) && ra > 0) return Math.min(ra, 300) * 1000;            // el proveedor dice cuánto esperar
     return 60_000;                                                                  // límite por minuto
   }
-  if (status >= 500) return 20_000;                                                 // caído / saturado
+  if (status >= 500) return 60_000;                                                 // caído / saturado: no insistir enseguida
   return 0;
 }
 function enfriar(clave: string, status: number, detalle: string, retryAfter: string | null): void {
@@ -652,7 +663,6 @@ function instruccionGemini(system: unknown, conEsquema: boolean): string {
 function cuerpoGemini(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean): Record<string, unknown> {
   // El "pensar" del modelo también gasta tokens de salida: se deja margen para que no corte la respuesta
   const generationConfig: Record<string, unknown> = { maxOutputTokens: maxTokens + 2000, responseMimeType: "application/json" };
-  if (GEMINI_THINKING) generationConfig.thinkingConfig = { thinkingLevel: GEMINI_THINKING };
   return {
     systemInstruction: { parts: [{ text: instruccionGemini(system, conEsquema) }] },
     contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
@@ -668,28 +678,32 @@ function textoDeGemini(data: any): string {
 
 // Modelos a probar, en orden: el principal y los de respaldo (cuando uno está saturado, 503, el siguiente suele andar)
 function modelosGemini(): string[] {
-  const extra = (Deno.env.get("GEMINI_FALLBACK_MODELS") ?? "gemini-3.6-flash,gemini-3.5-flash-lite")
+  const extra = (Deno.env.get("GEMINI_FALLBACK_MODELS") ?? "gemini-3.5-flash-lite,gemini-3.8-flash")
     .split(",").map((m) => m.trim()).filter((m) => m && m !== GEMINI_MODEL);
   return [GEMINI_MODEL, ...extra];
 }
-const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Hace el pedido a Gemini con reintentos: ante "alta demanda" (503/429/5xx) espera un poco y reintenta, y si sigue
-// pasa al próximo modelo; si el modelo no acepta el nivel de "pensar" (400) lo reintenta sin ese ajuste.
-// Devuelve la respuesta OK o null si ningún modelo pudo.
+// Hace el pedido a Gemini probando los modelos en orden. Ante CUALQUIER error (503 saturado, 429, timeout...) NO se
+// reintenta el mismo modelo: se pasa enseguida al siguiente y el que falló queda "en pausa" (así no se pierden segundos).
+// Si el modelo no acepta el nivel de "pensar" (400) se reintenta una vez sin ese ajuste. Devuelve la respuesta OK o null.
 async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
+  const esStream = accion.startsWith("stream");
   for (const modelo of modelosGemini()) {
     const clave = "gemini:" + modelo;
     if (enFrio(clave)) continue; // sin cuota o caído hace un rato: no se pierde tiempo probándolo
-    let cuerpoActual = cuerpo;
-    for (let intento = 0; intento < 3; intento++) {
+    let gc: Record<string, unknown> = { ...((cuerpo as any).generationConfig || {}), thinkingConfig: { thinkingLevel: thinkingDe(modelo) } };
+    for (let intento = 0; intento < 2; intento++) {
+      const ctrl = new AbortController();
+      // En stream, si no empieza a contestar enseguida se lo corta; sin stream, el límite es el total
+      const corte = setTimeout(() => ctrl.abort(), esStream ? GEMINI_PRIMER_BYTE_MS : timeoutMs);
       try {
         const res = await fetch(`${GEMINI_BASE}${modelo}:${accion}`, {
           method: "POST",
           headers: GEMINI_HEADERS,
-          body: JSON.stringify(cuerpoActual),
-          signal: AbortSignal.timeout(timeoutMs),
+          body: JSON.stringify({ ...cuerpo, generationConfig: gc }),
+          signal: esStream ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]) : ctrl.signal, // en stream, además, tope total
         });
+        clearTimeout(corte);
         if (res.ok) {
           if (modelo !== GEMINI_MODEL) console.warn("Gemini: respondió el modelo de respaldo", modelo);
           else console.log("IA: gemini", modelo);
@@ -697,18 +711,16 @@ async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, time
         }
         const detalle = (await res.text().catch(() => "")).slice(0, 500);
         console.error("Gemini API error:", modelo, res.status, detalle);
-        const gc: any = (cuerpoActual as any).generationConfig;
-        if (res.status === 400 && gc?.thinkingConfig) {
+        if (res.status === 400 && gc.thinkingConfig && intento === 0) {
           const { thinkingConfig: _omitido, ...resto } = gc;
-          cuerpoActual = { ...cuerpoActual, generationConfig: resto };
+          gc = resto;
           continue;
         }
-        const diaria = res.status === 429 && /per ?day|daily/i.test(detalle); // cuota del día: reintentar no sirve
-        if ([429, 500, 502, 503, 504].includes(res.status) && intento < 1 && !diaria) { await dormir(700); continue; }
         enfriar(clave, res.status, detalle, res.headers.get("retry-after"));
-        break; // 401/403/404, cuota agotada o seguía saturado: se prueba el próximo modelo
+        break; // se prueba el próximo modelo sin esperar
       } catch (e) {
-        console.error("Gemini fetch error:", modelo, e);
+        clearTimeout(corte);
+        console.error("Gemini fetch error / sin respuesta a tiempo:", modelo, String(e).slice(0, 120));
         enfriar(clave, 503, "", null);
         break;
       }
@@ -734,41 +746,69 @@ async function llamarGemini(system: unknown, mensajes: MensajeChat[], maxTokens:
   }
 }
 
-// ---------- Groq (último respaldo gratuito; API compatible con OpenAI) ----------
+// ---------- Proveedores con API compatible con OpenAI: OpenRouter y Groq ----------
+const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
+const OPENROUTER_MODELS = (Deno.env.get("OPENROUTER_MODELS") ?? "google/gemini-2.5-flash,anthropic/claude-haiku-4.5")
+  .split(",").map((m) => m.trim()).filter(Boolean);
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+
+function mensajesOpenAI(system: unknown, messages: MensajeChat[], conEsquema: boolean) {
+  return [{ role: "system", content: instruccionGemini(system, conEsquema) }, ...messages.map((m) => ({ role: m.role, content: m.content }))];
+}
 function cuerpoGroq(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean): Record<string, unknown> {
+  return { model: GROQ_MODEL, max_tokens: maxTokens, temperature: 0.4, stream, response_format: { type: "json_object" }, messages: mensajesOpenAI(system, messages, conEsquema) };
+}
+// OpenRouter Model Fallbacks: `models` es la lista en orden (si uno falla por límite, caída o moderación, prueba el siguiente);
+// provider.sort = "latency" prefiere el proveedor más rápido; data_collection = "deny" evita proveedores que guardan los datos.
+function cuerpoOpenRouter(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean): Record<string, unknown> {
   return {
-    model: GROQ_MODEL, max_tokens: maxTokens, temperature: 0.4, stream,
+    model: OPENROUTER_MODELS[0], models: OPENROUTER_MODELS, max_tokens: maxTokens, temperature: 0.4, stream,
     response_format: { type: "json_object" },
-    messages: [{ role: "system", content: instruccionGemini(system, conEsquema) }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
+    provider: { sort: "latency", data_collection: "deny" },
+    messages: mensajesOpenAI(system, messages, conEsquema),
   };
 }
-async function pedirGroq(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean, timeoutMs: number): Promise<Response | null> {
-  if (!GROQ_API_KEY || enFrio("groq")) return null;
+async function pedirCompatible(nombre: string, url: string, clave: string, cuerpo: Record<string, unknown>, stream: boolean, timeoutMs: number): Promise<Response | null> {
+  if (!clave || enFrio(nombre)) return null;
+  const ctrl = new AbortController();
+  const corte = setTimeout(() => ctrl.abort(), stream ? Math.min(timeoutMs, 12_000) : timeoutMs); // sin primer byte a tiempo: se corta
   try {
-    const res = await fetch(GROQ_URL, {
+    const res = await fetch(url, {
       method: "POST",
-      headers: { "Authorization": `Bearer ${GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify(cuerpoGroq(system, messages, maxTokens, conEsquema, stream)),
-      signal: AbortSignal.timeout(timeoutMs),
+      headers: { "Authorization": `Bearer ${clave}`, "content-type": "application/json" },
+      body: JSON.stringify(cuerpo),
+      signal: stream ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]) : ctrl.signal,
     });
-    if (res.ok) { console.log("IA: groq", GROQ_MODEL); return res; }
+    clearTimeout(corte);
+    if (res.ok) { console.log("IA:", nombre); return res; }
     const detalle = (await res.text().catch(() => "")).slice(0, 500);
-    console.error("Groq API error:", res.status, detalle);
-    enfriar("groq", res.status, detalle, res.headers.get("retry-after"));
+    console.error(nombre + " API error:", res.status, detalle);
+    enfriar(nombre, res.status, detalle, res.headers.get("retry-after"));
     return null;
   } catch (e) {
-    console.error("Groq fetch error:", e);
-    enfriar("groq", 503, "", null);
+    clearTimeout(corte);
+    console.error(nombre + " fetch error / sin respuesta a tiempo:", String(e).slice(0, 120));
+    enfriar(nombre, 503, "", null);
     return null;
   }
 }
-async function llamarGroq(system: unknown, mensajes: MensajeChat[], maxTokens: number, conEsquema: boolean, timeoutMs: number): Promise<string | null> {
-  const messages = normalizarMensajes(mensajes);
-  if (!messages.length) return null;
-  const res = await pedirGroq(system, messages, maxTokens, conEsquema, false, timeoutMs);
+const pedirGroq = (system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean, timeoutMs: number) =>
+  pedirCompatible("groq", GROQ_URL, GROQ_API_KEY, cuerpoGroq(system, messages, maxTokens, conEsquema, stream), stream, timeoutMs);
+const pedirOpenRouter = (system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean, timeoutMs: number) =>
+  pedirCompatible("openrouter", OPENROUTER_URL, OPENROUTER_API_KEY, cuerpoOpenRouter(system, messages, maxTokens, conEsquema, stream), stream, timeoutMs);
+
+async function textoCompatible(res: Response | null): Promise<string | null> {
   if (!res) return null;
   try { const data = await res.json(); return String(data?.choices?.[0]?.message?.content ?? ""); } catch { return null; }
+}
+async function llamarGroq(system: unknown, mensajes: MensajeChat[], maxTokens: number, conEsquema: boolean, timeoutMs: number): Promise<string | null> {
+  const messages = normalizarMensajes(mensajes);
+  return messages.length ? await textoCompatible(await pedirGroq(system, messages, maxTokens, conEsquema, false, timeoutMs)) : null;
+}
+async function llamarOpenRouter(system: unknown, mensajes: MensajeChat[], maxTokens: number, conEsquema: boolean, timeoutMs: number): Promise<string | null> {
+  const messages = normalizarMensajes(mensajes);
+  return messages.length ? await textoCompatible(await pedirOpenRouter(system, messages, maxTokens, conEsquema, false, timeoutMs)) : null;
 }
 
 // Segunda pasada de la búsqueda web: texto de respuesta probando la cadena Gemini -> Claude -> Groq
@@ -779,6 +819,10 @@ async function llamarTexto(system: string, mensajes: MensajeChat[], maxTokens = 
   }
   if (ANTHROPIC_API_KEY) {
     const t = await llamarClaude(system, mensajes, maxTokens);
+    if (t && t.trim()) return t;
+  }
+  if (OPENROUTER_API_KEY) {
+    const t = await llamarOpenRouter(system, mensajes, maxTokens, false, 45_000);
     if (t && t.trim()) return t;
   }
   return await llamarGroq(system, mensajes, maxTokens, false, 45_000);
@@ -795,6 +839,11 @@ async function llamarModelo(system: unknown, mensajes: MensajeChat[], omitir = "
   }
   if (ANTHROPIC_API_KEY && omitir !== "claude") {
     const parsed = await llamarClaudeHerramienta(system, mensajes);
+    if (parsed) return parsed;
+  }
+  if (OPENROUTER_API_KEY && omitir !== "openrouter") {
+    const t = await llamarOpenRouter(system, mensajes, 1600, true, 45_000);
+    const parsed = t ? desdeTexto(t) : null;
     if (parsed) return parsed;
   }
   if (GROQ_API_KEY && omitir !== "groq") {
@@ -927,7 +976,7 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
       try {
         if (!messages.length) { enviar({ t: "error", error: "falta mensaje" }); controller.close(); return; }
         // Motor: Gemini; si no responde, Claude; si tampoco, Groq (cada uno solo con clave y si no está "en pausa")
-        let proveedor: "gemini" | "claude" | "groq" = "gemini";
+        let proveedor: "gemini" | "claude" | "openrouter" | "groq" = "gemini";
         let res: Response | null = null;
         if (usaGemini()) {
           const r = await pedirGemini("streamGenerateContent?alt=sse", cuerpoGemini(system, messages, 1600, true), 90_000);
@@ -936,6 +985,10 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
         if (!res && ANTHROPIC_API_KEY) {
           const r = await abrirStreamClaude(system, messages);
           if (r && r.ok && r.body) { res = r; proveedor = "claude"; }
+        }
+        if (!res && OPENROUTER_API_KEY) {
+          const r = await pedirOpenRouter(system, messages, 1600, true, true, 60_000);
+          if (r && r.body) { res = r; proveedor = "openrouter"; }
         }
         if (!res) {
           const r = await pedirGroq(system, messages, 1600, true, true, 60_000);
@@ -988,7 +1041,7 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
             // Trozo de JSON que llegó: Claude lo manda como input_json_delta; Gemini y Groq, como texto del trozo
             let trozoJson = "";
             if (proveedor === "gemini") trozoJson = textoDeGemini(ev);
-            else if (proveedor === "groq") trozoJson = String(ev?.choices?.[0]?.delta?.content ?? "");
+            else if (proveedor === "groq" || proveedor === "openrouter") trozoJson = String(ev?.choices?.[0]?.delta?.content ?? "");
             else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") trozoJson = String(ev.delta.partial_json || "");
             else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") textoSuelto += String(ev.delta.text || "");
             if (trozoJson) {
@@ -1064,7 +1117,7 @@ Deno.serve(async (req) => {
     });
     if (!userRes.ok) return json({ error: "sesión inválida" }, 401);
 
-    if (!GEMINI_API_KEY && !ANTHROPIC_API_KEY && !GROQ_API_KEY) return json({ error: "el asistente no está configurado (falta GEMINI_API_KEY)" }, 500);
+    if (!GEMINI_API_KEY && !ANTHROPIC_API_KEY && !OPENROUTER_API_KEY && !GROQ_API_KEY) return json({ error: "el asistente no está configurado (falta GEMINI_API_KEY)" }, 500);
 
     const body = await req.json().catch(() => ({}));
     const mensaje = String(body.mensaje || "").trim();

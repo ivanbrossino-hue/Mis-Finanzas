@@ -114,6 +114,7 @@ svg { flex-shrink: 0; }
 .brand-tile { display: none; width: 42px; height: 42px; border-radius: 15px; place-items: center; flex-shrink: 0;
   background: var(--gp-bg); border: 1px solid var(--gp-bd); box-shadow: var(--gp-sh); backdrop-filter: var(--gp-blur); -webkit-backdrop-filter: var(--gp-blur); }
 .hdr.inicio .brand-tile { display: grid; }
+.brand-tile img { width: 30px; height: 30px; display: block; border-radius: 50%; object-fit: contain; }
 .hdr.inicio .ttl { font-size: 18px; letter-spacing: -0.2px; }
 .ttl { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hdr-btns { display: flex; gap: 8px; flex-shrink: 0; }
