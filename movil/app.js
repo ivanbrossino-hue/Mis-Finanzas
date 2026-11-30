@@ -2580,6 +2580,7 @@
     renderKPIs(animate);
     renderDonut(animate);
     renderEvolucion(animate);
+    renderInicioPC();
     renderGastos();
     renderIngresos();
     renderDeudas();
@@ -2602,14 +2603,28 @@
   var paginaAntesDeAjustes = 'resumen';
   // Subtítulo del encabezado: el mes que se está mirando (Historial y Ajustes no filtran por mes)
   function actualizarSubtitulo() {
-    var sub = document.getElementById('pageSub'); if (!sub) return;
-    sub.textContent = (vistaActual === 'historial' || vistaActual === 'ajustes') ? '' : mesKeyLabel(mesActivo);
+    var sinMes = (vistaActual === 'historial' || vistaActual === 'ajustes');
+    var sub = document.getElementById('pageSub');
+    if (sub) sub.textContent = sinMes ? '' : mesKeyLabel(mesActivo);
+    // Encabezado grande de PC: en Inicio "Resumen de <mes>" con la fecha de hoy; en el resto, el nombre de la página
+    var ps = document.getElementById('pheadSub'), pt = document.getElementById('pheadTitle');
+    if (!ps || !pt) return;
+    var mesNom = MESES_NOMBRE[parseInt(mesActivo.split('-')[1], 10) - 1].toLowerCase();
+    if (vistaActual === 'resumen') {
+      var hoy = new Date();
+      ps.textContent = 'Actualizado hoy, ' + hoy.getDate() + ' de ' + MESES_NOMBRE[hoy.getMonth()].toLowerCase();
+      pt.textContent = 'Resumen de ' + mesNom;
+    } else {
+      ps.textContent = sinMes ? '' : mesKeyLabel(mesActivo);
+      pt.textContent = TITULOS_PAGINA[vistaActual] === 'Mis Finanzas' ? 'Inicio' : (TITULOS_PAGINA[vistaActual] || '');
+    }
   }
   function mostrarPagina(nombre) {
     if (nombre !== 'ajustes') paginaAntesDeAjustes = nombre;
     vistaActual = nombre;
     var tit = document.getElementById('pageTitle'); if (tit) tit.textContent = TITULOS_PAGINA[nombre] || '';
     var hd = document.getElementById('hdr'); if (hd) hd.classList.toggle('inicio', nombre === 'resumen');
+    document.body.setAttribute('data-pagina', nombre);
     actualizarSubtitulo();
     // El selector de mes aplica a todo menos Historial (tiene su propio filtro) y Ajustes
     var mnav = document.getElementById('mnav'); if (mnav) mnav.style.display = (nombre === 'historial' || nombre === 'ajustes') ? 'none' : '';
@@ -2638,6 +2653,7 @@
     renderKPIs(false);
     renderDonut(false);
     renderEvolucion(false);
+    renderInicioPC();
     document.getElementById('gastosTotal').textContent = fmt(totalGastos(mesActivo));
     document.getElementById('ingresosTotal').textContent = fmt(totalIngresos(mesActivo));
     // totales y barra por categoría
@@ -2768,6 +2784,78 @@
     tiles += '</div>';
 
     body.innerHTML = '<div class="donut-wrap' + (animate ? ' donut-in' : '') + '">' + svg + tiles + '</div>';
+  }
+
+  // ---- Inicio en PC: últimos movimientos, presupuestos, ingresos y gastos por mes, deudas ----
+  function renderInicioPC() {
+    if (!document.getElementById('ultMovDesk')) return;
+    var oculto = function (txt) { return saldoOculto ? '$ ••••' : txt; };
+
+    // Subtítulo del gráfico de evolución
+    var mesNom = MESES_NOMBRE[parseInt(mesActivo.split('-')[1], 10) - 1].toLowerCase();
+    var subs = { diario: 'Gasto diario · ' + mesNom, semanal: 'Gasto por semana · ' + mesNom, mensual: 'Ingresos y gastos por mes', anual: 'Ingresos y gastos por año' };
+    var es = document.getElementById('evoSubDesk'); if (es) es.textContent = subs[evoModo] || '';
+
+    // Últimos movimientos (4)
+    var movs = todosLosMovimientos().slice(0, 4), hm = '';
+    if (!movs.length) hm = '<p class="empty-hint">Todavía no hay movimientos cargados.</p>';
+    movs.forEach(function (r, i) {
+      var mv = r.mv, desc = mv.nota || mv.fila || 'Compra';
+      hm += (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:10px 0">' + tileCat(mv.categoria) +
+        '<div class="grow"><div class="rt">' + escapeHtml(desc) + '</div><div class="rs">' + etiquetaDia(mv.fecha) + ' · ' + escapeHtml(getCatNombre(mv.categoria)) + '</div></div>' +
+        '<div class="amt txt-bad">− ' + oculto(fmt(mv.monto)) + '</div></div>';
+    });
+    document.getElementById('ultMovDesk').innerHTML = hm;
+
+    // Presupuesto por categoría (las 4 más cerca del tope)
+    var porCat = gastosPorCategoria(mesActivo), pres = estado.presupuestos || {}, filas = [];
+    CATEGORIAS.forEach(function (c) {
+      var tope = Number(pres[c.id]) || 0; if (tope <= 0) return;
+      var g = porCat[c.id] || 0; filas.push({ c: c, g: g, tope: tope, est: estadoPresupuesto(g, tope) });
+    });
+    filas.sort(function (a, b) { return b.est.ratio - a.est.ratio; });
+    var hp = '';
+    if (!filas.length) hp = '<p class="empty-hint">Todavía no definiste presupuestos. Elegí un tope mensual por categoría y acá ves cómo vas.</p>';
+    filas.slice(0, 4).forEach(function (f) {
+      var pasado = f.g > f.tope;
+      hp += '<div class="pd-row"><div class="pd-top"><span class="pd-n">' + escapeHtml(getCatNombre(f.c.id)) + '</span>' +
+        (pasado ? '<span class="txt-bad pd-v">Te pasaste ' + oculto(fmt(f.g - f.tope)) + '</span>'
+                : '<span class="rs pd-v">' + oculto(fmt(f.g)) + ' de ' + oculto(fmt(f.tope)) + '</span>') + '</div>' +
+        '<div class="bar"><i style="width:' + Math.min(100, Math.round(f.est.ratio * 100)) + '%;background:' + f.est.color + '"></i></div></div>';
+    });
+    document.getElementById('presDeskBody').innerHTML = hp;
+
+    // Ingresos y gastos por mes (últimos 6 meses con datos)
+    var ms = mesesOrdenados().slice(-6), hb = '';
+    if (!ms.length) hb = '<p class="empty-hint">Todavía no hay meses cargados.</p>';
+    else {
+      var datos = ms.map(function (k) { return { k: k, ing: totalIngresos(k), gas: totalGastos(k) + cuotasPagadas(k) }; });
+      var mx = Math.max.apply(null, datos.map(function (d) { return Math.max(d.ing, d.gas); })) || 1;
+      var paso = 318 / datos.length, rects = '';
+      datos.forEach(function (d, i) {
+        var x = i * paso + (paso - 36) / 2, hi = Math.max(2, d.ing / mx * 80), hg = Math.max(2, d.gas / mx * 80);
+        rects += '<rect x="' + x.toFixed(1) + '" y="' + (96 - hi).toFixed(1) + '" width="16" height="' + hi.toFixed(1) + '" rx="5" fill="var(--okt)"><title>' + escapeAttr(mesKeyLabel(d.k) + ' · Ingresos ' + fmt(d.ing)) + '</title></rect>' +
+          '<rect x="' + (x + 20).toFixed(1) + '" y="' + (96 - hg).toFixed(1) + '" width="16" height="' + hg.toFixed(1) + '" rx="5" fill="var(--bad)"><title>' + escapeAttr(mesKeyLabel(d.k) + ' · Gastos ' + fmt(d.gas)) + '</title></rect>';
+      });
+      hb = '<svg viewBox="0 0 318 96" width="100%" height="140" preserveAspectRatio="none" role="img" aria-label="Ingresos y gastos de los últimos meses">' + rects + '</svg>' +
+        '<div class="rs ig-labels">' + datos.map(function (d) { return '<span>' + mesCorto(d.k) + '</span>'; }).join('') + '</div>';
+    }
+    document.getElementById('ingGasBody').innerHTML = hb;
+
+    // Deudas
+    var act = (estado.deudas || []).filter(function (d) { return d.activa !== false; });
+    var hd = '';
+    if (!act.length) hd = '<p class="empty-hint">No tenés deudas cargadas.</p>';
+    else {
+      hd = '<div class="dd-tot"><div><div class="rs">Total que debés</div><div class="dd-big txt-bad">' + oculto(fmt(totalDeuda())) + '</div></div>' +
+        '<div class="tr"><div class="rs">Este mes pagás</div><div class="amt" style="font-size:18px">' + oculto(fmt(totalCuotasDeuda())) + '</div></div></div>';
+      act.slice(0, 3).forEach(function (d) {
+        var p = d.cuotaActual && d.cuotaTotal ? Math.min(100, Math.round(d.cuotaActual / d.cuotaTotal * 100)) : 0;
+        hd += '<div class="pd-row"><div class="pd-top"><span class="pd-n">' + escapeHtml(d.nombre) + (d.cuotaActual && d.cuotaTotal ? ' · cuota ' + d.cuotaActual + ' de ' + d.cuotaTotal : '') + '</span>' +
+          (p ? '<span class="rs pd-v">' + p + '%</span>' : '') + '</div><div class="bar"><i style="width:' + p + '%;background:linear-gradient(90deg,var(--okt),var(--accent))"></i></div></div>';
+      });
+    }
+    document.getElementById('deudasDeskBody').innerHTML = hd;
   }
 
   // Arma la serie de datos del gráfico según el modo (semanal/mensual/anual)
@@ -4651,13 +4739,36 @@
     document.getElementById('presEditarBtn').onclick = modalElegirPresupuesto;
 
     // toggle del gráfico: semanal / mensual / anual
-    document.querySelectorAll('#evoToggle button').forEach(function (b) {
+    document.querySelectorAll('#evoToggle button, #evoToggleDesk button').forEach(function (b) {
       b.onclick = function () {
         evoModo = b.getAttribute('data-modo');
-        document.querySelectorAll('#evoToggle button').forEach(function (x) { x.classList.toggle('active', x === b); });
+        document.querySelectorAll('#evoToggle button, #evoToggleDesk button').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-modo') === evoModo); });
         renderEvolucion(true);
+        renderInicioPC();
       };
     });
+
+    // ---- Inicio en PC: accesos y barra del asistente ----
+    var irA = function (pag) { mostrarPagina(pag); marcarNavActivo(pag); };
+    document.getElementById('ultMovVerTodo').onclick = function () { irA('historial'); };
+    document.getElementById('deudasDeskVerTodo').onclick = function () { irA('deudas'); };
+    document.getElementById('presDeskEditar').onclick = modalElegirPresupuesto;
+    function preguntarAlAsistente(texto) {
+      if (!modoCuenta || !miProyectoId) { toast('Iniciá sesión primero.'); return; }
+      abrirChat('chat');
+      if (texto) setTimeout(function () { enviarMensajeChat(texto); }, 350);
+    }
+    document.querySelectorAll('#askBar [data-ask]').forEach(function (b) {
+      b.onclick = function () { preguntarAlAsistente(b.getAttribute('data-ask')); };
+    });
+    document.getElementById('askForm').onsubmit = function (e) {
+      e.preventDefault();
+      var inp = document.getElementById('askInput'), t = inp.value.trim();
+      if (!t) { preguntarAlAsistente(''); return; }
+      inp.value = '';
+      preguntarAlAsistente(t);
+    };
+    document.getElementById('askMic').onclick = function () { abrirChat('voz'); };
     document.getElementById('modalBack').addEventListener('click', function (e) {
       if (e.target === this) cerrarModal();
     });

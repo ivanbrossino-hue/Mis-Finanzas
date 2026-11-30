@@ -277,6 +277,26 @@ svg { flex-shrink: 0; }
 .ctile .cp { font-size: 11px; font-weight: 600; }
 .sect-link { font-size: 12.5px; font-weight: 700; color: var(--accentt); border: 0; background: transparent; padding: 4px 0; }
 
+/* Piezas de Inicio que solo existen en PC (en celular quedan ocultas o "transparentes") */
+.page-head, .desk-row { display: contents; }
+.phead-text, .desk-seg, .only-desk, .card.only-desk, .only-desk-i, .hdr-brand { display: none; }
+.pd-row { display: flex; flex-direction: column; gap: 6px; }
+.pd-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+.pd-n { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-v { font-weight: 600; white-space: nowrap; }
+.ig-labels { display: flex; justify-content: space-around; font-size: 12px; font-weight: 600; margin-top: 6px; }
+.dd-tot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+.dd-big { font-size: 30px; font-weight: 800; letter-spacing: -1px; line-height: 1.2; }
+.ask-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.ask-row { display: flex; align-items: center; gap: 12px; margin: 0; }
+.ask-orb { position: relative; width: 46px; height: 46px; border-radius: 50%; flex: none;
+  background: conic-gradient(from 200deg, #34D399, #2DD4BF, #A7F3D0, #FFD27A, #5EEAD4, #34D399); box-shadow: 0 8px 22px rgba(52,211,153,.5), inset 0 1px 0 rgba(255,255,255,.6); }
+.ask-orb::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: rgba(14,14,24,.55); border: 1px solid rgba(255,255,255,.35); }
+.ask-orb::after { content: ''; position: absolute; inset: 0; background: center / 20px 20px no-repeat url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z'/><path d='M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z'/></svg>"); }
+.ask-in { flex: 1; min-width: 0; height: 44px; border: 0; outline: 0; background: transparent; font-size: 15px; font-weight: 500; color: inherit; }
+.ask-in::placeholder { color: var(--muted); }
+.ask-send { width: 44px; height: 44px; padding: 0; border-radius: 22px; flex: none; }
+
 /* ---------- Gastos ---------- */
 .duo { display: flex; gap: 12px; }
 .duo > .card { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 8px; border-radius: 22px; min-width: 0; }
@@ -662,15 +682,14 @@ svg { flex-shrink: 0; }
   /* Fondo de escritorio (imagen apaisada) */
   html.oscuro, html:not(.claro) { --bgimg: linear-gradient(180deg, rgba(4,23,15,.30), rgba(4,23,15,.52)), url("fondos/oscuro-pc.jpg") center / cover no-repeat; }
   html.claro { --bgimg: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,.08)), url("fondos/claro-pc.jpg") center / cover no-repeat; }
-  .shell { max-width: none; margin: 0; border: 0; padding-top: 84px; padding-bottom: 48px; }
+  .shell { max-width: none; margin: 0; border: 0; padding-top: 96px; padding-bottom: 48px; }
 
   /* ---- Barra de pestañas -> píldora de vidrio arriba, al centro ---- */
   .nav {
-    top: 22px; bottom: auto; left: 50%; transform: translateX(-50%); width: auto; max-width: none; height: auto;
+    top: 22px; bottom: auto; left: 50%; transform: translateX(-50%); width: auto; max-width: none; height: auto; z-index: 132;
     flex-direction: row; justify-content: center; align-items: center; gap: 4px; padding: 5px; border-radius: 30px;
   }
-  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 16px 0 10px; font-size: 15px; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
-  .side-brand img { border-radius: 9px; width: 28px; height: 28px; }
+  .side-brand { display: none; }
   .navb { width: auto; height: 40px; flex-direction: row; justify-content: center; gap: 0; padding: 0 20px; font-size: 14px; font-weight: 700; border-radius: 20px; }
   .navb svg { display: none; }
   .navb:hover { background: var(--track); }
@@ -678,14 +697,24 @@ svg { flex-shrink: 0; }
   .navb.on:hover { background: var(--on-bg); }
 
   /* ---- Encabezado y contenido: ancho real de la ventana ---- */
-  .hdr { padding: 16px 40px 12px; }
+  /* Fila superior: marca (izq.) · píldora de pestañas (centro) · botones (der.) */
+  .hdr { position: fixed; top: 22px; left: 0; right: 0; height: 56px; padding: 0 32px; z-index: 131; pointer-events: none; }
   .hdr::before { display: none; }
-  .ttl, .hdr.inicio .ttl { font-size: 38px; letter-spacing: -1.2px; }
-  .hdr-sub { font-size: 13.5px; font-weight: 600; }
-  .hdr.inicio .brand-tile { display: none; }
+  .hdr > * { pointer-events: auto; }
+  .hdr-t { display: none; }
+  .brand-tile, .hdr.inicio .brand-tile { display: grid; width: 44px; height: 44px; border-radius: 16px; }
+  .hdr-brand { display: inline; font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
+  /* Título grande de la página + selector de mes + Día/Sem/Mes/Año */
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin: 4px 0; }
+  .phead-text { display: block; margin-right: auto; }
+  .phead-sub { font-size: 13.5px; font-weight: 600; color: var(--muted); }
+  .phead-title { margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -1.6px; line-height: 1.1; }
+  .page-head .mnav { max-width: none; min-width: 260px; }
+  .desk-seg { display: flex; padding: 3px; border-radius: 22px; }
+  .desk-seg .sgb { height: 38px; padding: 0 18px; font-size: 13px; border-radius: 19px; }
+  body:not([data-pagina="resumen"]) .desk-seg { display: none; }
   .main { padding: 0 40px 24px; }
   .canvas { max-width: 1280px; margin: 0 auto; }
-  .mnav { max-width: 520px; }
 
   /* ---- Botones flotantes: esquina inferior derecha de la ventana ---- */
   .fabs { right: 32px; bottom: 32px; }
@@ -699,10 +728,21 @@ svg { flex-shrink: 0; }
      así que sin esto la página seguiría visible aunque no sea la activa. */
 
   /* Inicio: resumen arriba a todo el ancho, evolución y dona lado a lado */
-  #vistaResumen:not(.view-hidden) { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start; }
-  #heroCard, #analiticasNavBtn, #vistaResumen .footer-note { grid-column: 1 / -1; }
-  .hero-num { font-size: 56px; }
-  .hero-actions { max-width: 560px; }
+  .desk-row { display: grid; gap: 16px; align-items: stretch; }
+  .desk-row.r1 { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.65fr) minmax(300px, 1fr); }
+  .desk-row.r2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .only-desk, .card.only-desk { display: flex; }
+  .desk-row.only-desk { display: grid; }
+  .only-desk-i { display: inline; }
+  #evoToggle, #donutCard, .hero .k-sub { display: none; }
+  #evoSubDesk { margin-left: auto; margin-right: 8px; font-size: 12.5px; }
+  .hero { justify-content: space-between; }
+  .hero-num { font-size: clamp(36px, 3.7vw, 56px); letter-spacing: -2px; white-space: nowrap; }
+  .desk-row .card.pad { padding: 22px 24px; }
+  #evoCard .evo-canvas-wrap { height: 290px; }
+  .askbar { width: 100%; max-width: 780px; margin: 6px auto 0; padding: 14px 16px; border-radius: 32px; flex-direction: column; gap: 12px; }
+  .askbar .chip { height: 36px; padding: 0 16px; }
+  body[data-pagina="resumen"] .fabo { display: none; }
 
   /* Gastos: totales y lista de categorías en dos columnas */
   #vistaGastos:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }

@@ -38,7 +38,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link rel="stylesheet" href="styles.css?v=40">
+<link rel="stylesheet" href="styles.css?v=43">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <style>
   /* Íconos de tema: sol en oscuro, luna en claro (lo que vas a activar al tocar) */
@@ -117,6 +117,7 @@
     <div class="hdr-l">
       <div class="brand-tile" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9.6 9.6c0-1 1-1.6 2.4-1.6s2.4.6 2.4 1.6-1 1.4-2.4 1.7-2.4.7-2.4 1.7 1 1.6 2.4 1.6 2.4-.6 2.4-1.6"/></svg></div>
       <div class="hdr-t"><div class="hdr-sub" id="pageSub"></div><div class="ttl" id="pageTitle">Mis Finanzas</div></div>
+      <span class="hdr-brand">Mis Finanzas</span>
     </div>
     <div class="hdr-btns">
       <button class="ibtn" id="temaBtn" type="button" aria-label="Cambiar entre tema claro y oscuro">
@@ -137,16 +138,26 @@
   <main class="main">
     <div class="canvas">
 
-      <!-- Selector de mes (se oculta en Historial y Ajustes) -->
-      <div class="mnav" id="mnav">
-        <button class="mb" id="prevMonth" type="button" aria-label="Mes anterior"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <span class="month-label" id="monthLabel">—</span>
-        <button class="mb hoy" id="hoyBtn" type="button" style="display:none" aria-label="Volver al mes actual">Hoy</button>
-        <button class="mb" id="nextMonth" type="button" aria-label="Mes siguiente"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <!-- Encabezado de página (PC): título grande + selector de mes + Día/Sem/Mes/Año. En celular no se ve (display:contents) -->
+      <div class="page-head">
+        <div class="phead-text"><div class="phead-sub" id="pheadSub"></div><h1 class="phead-title" id="pheadTitle"></h1></div>
+        <div class="mnav" id="mnav">
+          <button class="mb" id="prevMonth" type="button" aria-label="Mes anterior"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <span class="month-label" id="monthLabel">—</span>
+          <button class="mb hoy" id="hoyBtn" type="button" style="display:none" aria-label="Volver al mes actual">Hoy</button>
+          <button class="mb" id="nextMonth" type="button" aria-label="Mes siguiente"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+        </div>
+        <div class="sg desk-seg" id="evoToggleDesk" aria-label="Período del gráfico">
+          <button class="sgb" data-modo="diario" type="button">Día</button>
+        <button class="sgb" data-modo="semanal" type="button">Sem</button>
+        <button class="sgb active" data-modo="mensual" type="button">Mes</button>
+        <button class="sgb" data-modo="anual" type="button">Año</button>
+        </div>
       </div>
 
       <!-- ============ INICIO ============ -->
       <div id="vistaResumen" class="page-view">
+        <div class="desk-row r1">
         <section class="card hero" id="heroCard">
           <div class="hero-glow"></div>
           <div class="sub" id="heroBalLabel" style="font-size:14px">Te queda este mes</div>
@@ -180,7 +191,8 @@
 
         <section class="card pad" id="evoCard">
           <div class="card-head">
-            <div class="h2">Evolución</div>
+            <div class="h2">Evolución<span class="only-desk-i"> del mes</span></div>
+            <div class="sub only-desk-i" id="evoSubDesk"></div>
             <div class="sg" id="evoToggle">
               <button class="sgb" data-modo="diario" type="button">Día</button>
               <button class="sgb" data-modo="semanal" type="button">Sem</button>
@@ -191,12 +203,51 @@
           <div class="evo-canvas-wrap"><canvas id="evoChart" role="img" aria-label="Evolución de ingresos y gastos"></canvas></div>
         </section>
 
+        <!-- Solo PC: últimos movimientos -->
+        <section class="card pad only-desk" id="ultMovCard" aria-label="Últimos movimientos">
+          <div class="card-head"><div class="h2">Últimos movimientos</div><button class="sect-link" id="ultMovVerTodo" type="button">Ver todo</button></div>
+          <div id="ultMovDesk"></div>
+        </section>
+        </div>
+
+        <!-- Solo PC: segunda fila -->
+        <div class="desk-row r2 only-desk">
+          <section class="card pad" id="presDeskCard" aria-label="Presupuesto por categoría">
+            <div class="card-head"><div class="h2">Presupuesto por categoría</div><button class="btng btn-sm" id="presDeskEditar" type="button">Editar</button></div>
+            <div id="presDeskBody"></div>
+          </section>
+          <section class="card pad" id="ingGasCard" aria-label="Ingresos y gastos por mes">
+            <div class="card-head"><div class="h2">Ingresos y gastos por mes</div>
+              <div class="legend-inline rs"><span><i style="background:var(--okt)"></i>Ingresos</span><span><i style="background:var(--bad)"></i>Gastos</span></div></div>
+            <div id="ingGasBody"></div>
+          </section>
+          <section class="card pad" id="deudasDeskCard" aria-label="Deudas">
+            <div class="card-head"><div class="h2">Deudas</div><button class="sect-link" id="deudasDeskVerTodo" type="button">Ver todo</button></div>
+            <div id="deudasDeskBody"></div>
+          </section>
+        </div>
+
         <section class="card pad" id="donutCard">
           <div class="card-head">
             <div class="h2">En qué se va la plata</div>
             <div style="display:flex;align-items:center;gap:12px"><div class="sub" id="donutTotal"></div><button class="sect-link" id="analiticasNavBtn" type="button">Ver análisis</button></div>
           </div>
           <div id="donutBody"></div>
+        </section>
+
+        <section class="card askbar only-desk" id="askBar" aria-label="Asistente">
+          <div class="ask-chips">
+            <button class="chip" type="button" data-ask="¿Cuánto gasté?">¿Cuánto gasté?</button>
+            <button class="chip" type="button" data-ask="¿En qué gasto más?">¿En qué gasto más?</button>
+            <button class="chip" type="button" data-ask="Mis presupuestos">Mis presupuestos</button>
+            <button class="chip" type="button" data-ask="Anotar un gasto">Anotar un gasto</button>
+          </div>
+          <form class="ask-row" id="askForm" autocomplete="off">
+            <span class="ask-orb" aria-hidden="true"></span>
+            <input class="ask-in" id="askInput" type="text" aria-label="Preguntale al asistente" placeholder="Preguntale lo que quieras sobre tus gastos">
+            <button class="ibtn" id="askMic" type="button" aria-label="Hablar con el asistente"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+            <button class="btnp ask-send" type="submit" aria-label="Enviar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          </form>
         </section>
 
         <p class="footer-note">
@@ -628,7 +679,7 @@
 
 <script src="datos-iniciales.js"></script>
 <script src="sync-merge.js?v=1"></script>
-<script src="app.js?v=48"></script>
+<script src="app.js?v=49"></script>
 <script src="asistente.js?v=7"></script>
 <script>
   if ('serviceWorker' in navigator) {

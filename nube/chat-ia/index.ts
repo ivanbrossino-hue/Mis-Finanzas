@@ -22,6 +22,8 @@
 //     mismo esquema de la herramienta `responder`.
 //   - CLAUDE (Anthropic): respaldo. Se usa si no hay GEMINI_API_KEY, si AI_PROVIDER=claude,
 //     o si Gemini falla y hay ANTHROPIC_API_KEY.
+//  Si Gemini contesta "alta demanda" (503/429) se reintenta y, si sigue, se prueban los modelos de
+//  respaldo (GEMINI_FALLBACK_MODELS, por defecto gemini-3.6-flash,gemini-3.5-flash-lite).
 //  Secrets: GEMINI_API_KEY, GEMINI_MODEL (opcional), GEMINI_THINKING (opcional: low | medium |
 //  high | minimal; por defecto low; vacío = no se manda), AI_PROVIDER (opcional: gemini | claude),
 //  ANTHROPIC_API_KEY, CLAUDE_MODEL (opcional, por defecto claude-sonnet-5-5),
@@ -466,13 +468,32 @@ function bloquesSystem(contexto: unknown, modo: string): unknown[] {
   ];
 }
 
+// Algunos modelos de Claude (los que "piensan") no aceptan obligar a usar una herramienta (tool_choice): en ese
+// caso la API contesta 400 y desde ahí se pide en modo automático (el prompt ya le indica usar `responder`)
+let claudeSinToolForzada = false;
 function cuerpoClaude(system: unknown, messages: MensajeChat[], maxTokens: number, conHerramienta: boolean): Record<string, unknown> {
   const cuerpo: Record<string, unknown> = { model: CLAUDE_MODEL, max_tokens: maxTokens, system, messages };
   if (conHerramienta) {
     cuerpo.tools = [HERRAMIENTA_RESPONDER];
-    cuerpo.tool_choice = { type: "tool", name: "responder" }; // el modelo SIEMPRE tiene que llamar a la herramienta
+    cuerpo.tool_choice = claudeSinToolForzada ? { type: "auto" } : { type: "tool", name: "responder" }; // idealmente SIEMPRE llama a la herramienta
   }
   return cuerpo;
+}
+
+// Abre el stream de Claude; si rechaza tool_choice forzado, reintenta una vez en modo automático
+async function abrirStreamClaude(system: unknown, messages: MensajeChat[]): Promise<Response> {
+  const pedir = () => fetch(ANTHROPIC_URL, {
+    method: "POST",
+    headers: ANTHROPIC_HEADERS,
+    body: JSON.stringify({ ...cuerpoClaude(system, messages, 1600, true), stream: true }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  let res = await pedir();
+  if (res.status === 400 && !claudeSinToolForzada) {
+    const detalle = await res.clone().text().catch(() => "");
+    if (detalle.includes("tool_choice")) { claudeSinToolForzada = true; res = await pedir(); }
+  }
+  return res;
 }
 
 // Llama a Claude y devuelve el texto crudo de la respuesta (string). null si falló
@@ -534,6 +555,10 @@ async function llamarClaudeHerramienta(system: unknown, mensajes: MensajeChat[],
     if (!res.ok) {
       const detalle = await res.text().catch(() => "");
       console.error("Anthropic API error:", res.status, detalle);
+      if (res.status === 400 && detalle.includes("tool_choice") && !claudeSinToolForzada) {
+        claudeSinToolForzada = true;
+        return await llamarClaudeHerramienta(system, mensajes, maxTokens);
+      }
       return null;
     }
     const data = await res.json();
@@ -589,22 +614,58 @@ function textoDeGemini(data: any): string {
   return partes.filter((p) => p && !p.thought && typeof p.text === "string").map((p) => p.text).join("");
 }
 
+// Modelos a probar, en orden: el principal y los de respaldo (cuando uno está saturado, 503, el siguiente suele andar)
+function modelosGemini(): string[] {
+  const extra = (Deno.env.get("GEMINI_FALLBACK_MODELS") ?? "gemini-3.6-flash,gemini-3.5-flash-lite")
+    .split(",").map((m) => m.trim()).filter((m) => m && m !== GEMINI_MODEL);
+  return [GEMINI_MODEL, ...extra];
+}
+const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Hace el pedido a Gemini con reintentos: ante "alta demanda" (503/429/5xx) espera un poco y reintenta, y si sigue
+// pasa al próximo modelo; si el modelo no acepta el nivel de "pensar" (400) lo reintenta sin ese ajuste.
+// Devuelve la respuesta OK o null si ningún modelo pudo.
+async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
+  for (const modelo of modelosGemini()) {
+    let cuerpoActual = cuerpo;
+    for (let intento = 0; intento < 3; intento++) {
+      try {
+        const res = await fetch(`${GEMINI_BASE}${modelo}:${accion}`, {
+          method: "POST",
+          headers: GEMINI_HEADERS,
+          body: JSON.stringify(cuerpoActual),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.ok) {
+          if (modelo !== GEMINI_MODEL) console.warn("Gemini: respondió el modelo de respaldo", modelo);
+          return res;
+        }
+        const detalle = (await res.text().catch(() => "")).slice(0, 500);
+        console.error("Gemini API error:", modelo, res.status, detalle);
+        const gc: any = (cuerpoActual as any).generationConfig;
+        if (res.status === 400 && gc?.thinkingConfig) {
+          const { thinkingConfig: _omitido, ...resto } = gc;
+          cuerpoActual = { ...cuerpoActual, generationConfig: resto };
+          continue;
+        }
+        if ([429, 500, 502, 503, 504].includes(res.status) && intento < 1) { await dormir(700); continue; }
+        break; // 401/403/404, o seguía saturado: se prueba el próximo modelo
+      } catch (e) {
+        console.error("Gemini fetch error:", modelo, e);
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 // Llama a Gemini SIN stream y devuelve el texto (JSON) crudo. null si falló la llamada
 async function llamarGemini(system: unknown, mensajes: MensajeChat[], maxTokens: number, conEsquema: boolean, timeoutMs: number): Promise<string | null> {
   const messages = normalizarMensajes(mensajes);
   if (!messages.length) return null;
   try {
-    const res = await fetch(`${GEMINI_BASE}${GEMINI_MODEL}:generateContent`, {
-      method: "POST",
-      headers: GEMINI_HEADERS,
-      body: JSON.stringify(cuerpoGemini(system, messages, maxTokens, conEsquema)),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) {
-      const detalle = await res.text().catch(() => "");
-      console.error("Gemini API error:", res.status, detalle);
-      return null;
-    }
+    const res = await pedirGemini("generateContent", cuerpoGemini(system, messages, maxTokens, conEsquema), timeoutMs);
+    if (!res) return null;
     const data = await res.json();
     const fin = data?.candidates?.[0]?.finishReason;
     if (fin && fin !== "STOP") console.warn("Gemini finishReason:", fin);
@@ -762,25 +823,10 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
         let proveedor: "gemini" | "claude" = "claude";
         let res: Response | null = null;
         if (usaGemini()) {
-          try {
-            const r = await fetch(`${GEMINI_BASE}${GEMINI_MODEL}:streamGenerateContent?alt=sse`, {
-              method: "POST",
-              headers: GEMINI_HEADERS,
-              body: JSON.stringify(cuerpoGemini(system, messages, 1600, true)),
-              signal: AbortSignal.timeout(90_000),
-            });
-            if (r.ok && r.body) { res = r; proveedor = "gemini"; }
-            else console.error("Gemini stream error:", r.status, await r.text().catch(() => ""));
-          } catch (e) { console.error("Gemini stream fetch error:", e); }
+          const r = await pedirGemini("streamGenerateContent?alt=sse", cuerpoGemini(system, messages, 1600, true), 90_000);
+          if (r && r.body) { res = r; proveedor = "gemini"; }
         }
-        if (!res && ANTHROPIC_API_KEY) {
-          res = await fetch(ANTHROPIC_URL, {
-            method: "POST",
-            headers: ANTHROPIC_HEADERS,
-            body: JSON.stringify({ ...cuerpoClaude(system, messages, 1600, true), stream: true }),
-            signal: AbortSignal.timeout(90_000),
-          });
-        }
+        if (!res && ANTHROPIC_API_KEY) res = await abrirStreamClaude(system, messages);
         if (!res || !res.ok || !res.body) {
           const detalle = res ? await res.text().catch(() => "") : "";
           console.error("stream error:", res?.status, detalle);
@@ -795,6 +841,7 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
         let emitidoChars = 0;    // cuánto de "respuesta" ya se mandó
         let pendiente = "";      // texto de "respuesta" que todavía no cerró una frase
         let corta = "";          // frase muy corta, esperando unirse a la siguiente
+        let textoSuelto = "";    // Claude en modo automático: texto que llegó fuera de la herramienta
         let cerrada = false;     // ya llegó la comilla de cierre de "respuesta"
 
         const emitir = (frases: string[], final: boolean) => {
@@ -824,6 +871,7 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
             let trozoJson = "";
             if (proveedor === "gemini") trozoJson = textoDeGemini(ev);
             else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") trozoJson = String(ev.delta.partial_json || "");
+            else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") textoSuelto += String(ev.delta.text || "");
             if (trozoJson) {
               jsonBuf += trozoJson;
               const p = leerRespuestaParcial(jsonBuf);
@@ -850,6 +898,7 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
         let parsed: any = null;
         try { parsed = normalizarEntrada(JSON.parse(jsonBuf)); } catch { /* se intenta con lo parcial */ }
         if (!parsed) { const j = extraerJson(jsonBuf); if (j && typeof j === "object") parsed = normalizarEntrada(j); }
+        if (!parsed && !jsonBuf && textoSuelto.trim()) parsed = desdeTexto(textoSuelto);
         const parcial = leerRespuestaParcial(jsonBuf);
         if (!parsed && parcial.texto.trim()) parsed = { respuesta: parcial.texto };
         if (!cerrada) { // por si nunca llegó la comilla de cierre: se manda lo que quedó
