@@ -1,0 +1,17 @@
+<resources>
+    <!-- Pantalla de configuración del detector (clara) -->
+    <style name="Theme.Detector" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/verde</item>
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:colorAccent">@color/verde</item>
+        <item name="android:colorControlActivated">@color/verde</item>
+        <item name="android:textColorPrimary">@color/texto</item>
+    </style>
+
+    <!-- App completa: fondo verde oscuro desde el primer instante (evita el destello blanco mientras carga la web) -->
+    <style name="Theme.App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/app_bg</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+    </style>
+</resources>

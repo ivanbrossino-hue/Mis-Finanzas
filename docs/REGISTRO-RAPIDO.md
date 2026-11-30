@@ -5,12 +5,14 @@ Un único backend (la Edge Function `gasto-rapido`) para tres clientes:
 | Cliente | Qué hace | Alcance del token |
 |---|---|---|
 | **iPhone** (atajo del Centro de control) | Pregunta categoría, concepto, monto y nota, y registra el gasto directo | `gasto` |
-| **Android** (app nativa pequeña, etapa posterior) | Detecta pagos de Mercado Pago por sus notificaciones y deja una propuesta | `detector` |
+| **Android** (app nativa pequeña, carpeta `android/`: ver `android/README.md`) | Detecta pagos de Mercado Pago por sus notificaciones, deja una propuesta y, según el modo elegido en la app (híbrido por defecto), la confirma sola o la deja en Pendientes | `detector` |
 | **App web** (`movil/`) | Muestra las propuestas pendientes para registrarlas o ignorarlas; administra los tokens | (usa la sesión de Google, no tokens) |
 
 Estado de las fases: 0 diseño ✔ · 1 SQL 12 ✔ (aplicado) · 1b sincronización segura ✔ · 2 función ✔ (deployada) · 3 interfaz ✔ · 4 pruebas y documentación ✔ ·
 bot de Telegram con escritura segura ✔ (sin deployar) · app de la raíz cerrada ✔ · SQL 13 escrito, opcional, sin aplicar.
-**Pendiente:** atajo del iPhone y app de Android. Nada de esto está en `main` todavía.
+**Pendiente:** atajo del iPhone. La app de Android (`android/`) ya compila y genera el APK (app completa + detector + 6 widgets), pero **todavía no se probó en un celular real**: ni las notificaciones reales de Mercado Pago (el texto real de esos avisos es un supuesto) ni los widgets (solo se verificó que compilan).
+
+**Ruta `GET /resumen`** (scope `detector`): la usan los widgets de Android. Devuelve el resumen del mes en curso (`te_queda`, `ingresos`, `gastos`, `pct_usado`, `deuda_total`, top 5 `presupuestos`, 6 `ultimos` movimientos y `pendientes`). Cuenta contra el mismo cupo de 60 req/h que el resto del token.
 
 ## 1. Cómo se escribe sin pisar a nadie
 
@@ -36,6 +38,7 @@ UPDATE proyectos SET data = …, rev = <leído>+1 WHERE id = … AND rev = <leí
 | Endpoint | `gasto` (iPhone) | `detector` (Android) |
 |---|:--:|:--:|
 | `GET /config` | ✔ | ✔ |
+| `GET /resumen` (widgets de Android) | ✘ | ✔ |
 | `POST /gasto` | ✔ | ✘ |
 | `POST /propuesta` | ✔ (`ios-comprobante`, `manual`) | ✔ (solo `android-notif`) |
 | `POST /propuesta/:id/confirmar` y `/ignorar` | ✘ | ✔ |

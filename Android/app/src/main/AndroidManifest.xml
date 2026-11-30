@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Cámara: la usa la app web para leer el QR del ticket y sacar fotos de tickets -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- allowBackup en false: el código de acceso (mfa_…) no debe terminar en un backup de Google -->
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.App">
+
+        <!-- La app completa: abre la app web (la misma PWA que se usa en iPhone) en una pantalla nativa -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Vuelta del login con Google que se hace en el navegador (ver Puente.abrirLoginGoogle) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="auth"
+                    android:scheme="misfinanzas" />
+            </intent-filter>
+        </activity>
+
+        <!-- Configuración de la lectura de notificaciones de Mercado Pago -->
+        <activity
+            android:name=".DetectorActivity"
+            android:exported="false"
+            android:label="Detector de pagos"
+            android:theme="@style/Theme.Detector" />
+
+        <!-- Lo enlaza el sistema cuando el usuario activa "Acceso a notificaciones" -->
+        <service
+            android:name=".MpNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Botón "Deshacer" de los avisos propios de la app -->
+        <receiver
+            android:name=".AccionReceiver"
+            android:exported="false" />
+
+        <!-- Botones de los widgets (ocultar monto, actualizar, deshacer) -->
+        <receiver
+            android:name=".WidgetsReceiver"
+            android:exported="false" />
+
+        <!-- Widgets de la pantalla de inicio -->
+        <receiver
+            android:name=".WidgetTeQueda"
+            android:exported="true"
+            android:label="@string/widget_te_queda_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_te_queda" />
+        </receiver>
+        <receiver
+            android:name=".WidgetResumen"
+            android:exported="true"
+            android:label="@string/widget_resumen_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_resumen" />
+        </receiver>
+        <receiver
+            android:name=".WidgetAcciones"
+            android:exported="true"
+            android:label="@string/widget_acciones_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_acciones" />
+        </receiver>
+        <receiver
+            android:name=".WidgetUltimoPago"
+            android:exported="true"
+            android:label="@string/widget_ultimo_pago_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ultimo_pago" />
+        </receiver>
+        <receiver
+            android:name=".WidgetPresupuestos"
+            android:exported="true"
+            android:label="@string/widget_presupuestos_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_presupuestos" />
+        </receiver>
+        <receiver
+            android:name=".WidgetMovimientos"
+            android:exported="true"
+            android:label="@string/widget_movimientos_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_movimientos" />
+        </receiver>
+
+        <!-- Fotos sacadas con la cámara para el lector de tickets (carpeta de caché de la app) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

@@ -1,0 +1,11 @@
+<resources>
+    <color name="widget_bg">#0A2519</color>
+    <color name="widget_stroke">#17402D</color>
+    <color name="widget_text">#EAF7F0</color>
+    <color name="widget_muted">#8DB3A0</color>
+    <color name="widget_track">#1E3A2E</color>
+    <color name="widget_pos">#4DE0A0</color>
+    <color name="widget_neg">#FDA4AF</color>
+    <color name="widget_warn">#FCD34D</color>
+    <color name="widget_btn">#12382A</color>
+</resources>

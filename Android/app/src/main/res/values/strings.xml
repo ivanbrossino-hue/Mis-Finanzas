@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Mis Finanzas</string>
+
+    <string name="widget_te_queda_nombre">Te queda este mes</string>
+    <string name="widget_te_queda_desc">Lo que te queda del mes en verde o rojo, con botón para ocultar el monto</string>
+    <string name="widget_resumen_nombre">Resumen del mes</string>
+    <string name="widget_resumen_desc">Cuánto te queda, ingresos, gastos y qué porcentaje de tus ingresos ya usaste</string>
+    <string name="widget_acciones_nombre">Acciones rápidas</string>
+    <string name="widget_acciones_desc">Botones para cargar un gasto o un ingreso, escanear un QR y abrir el asistente</string>
+    <string name="widget_ultimo_pago_nombre">Último pago detectado</string>
+    <string name="widget_ultimo_pago_desc">El último pago de Mercado Pago que detectó el celular, con botón para deshacerlo</string>
+    <string name="widget_presupuestos_nombre">Presupuestos</string>
+    <string name="widget_presupuestos_desc">Las categorías que están más cerca de pasarse de su tope</string>
+    <string name="widget_movimientos_nombre">Movimientos y pendientes</string>
+    <string name="widget_movimientos_desc">Tus últimos movimientos y cuántos pagos esperan que los confirmes</string>
+</resources>

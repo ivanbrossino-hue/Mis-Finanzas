@@ -96,6 +96,44 @@ async function prueba(nombre, fn) {
     assert.deepEqual(r.json.comercios['kiosco don pepe'], { categoria: 'alimentacion', concepto: 'Kiosco' });
   });
 
+  // ---------- /resumen (widgets del APK) ----------
+  await prueba('GET /resumen: te queda = ingresos - gastos - cuotas pagadas (igual que la app); solo lo lee el detector', async () => {
+    const d = crearToken('detector').token, g = crearToken('gasto').token;
+    assert.equal((await llamar('GET', '/resumen', g)).status, 403);       // el atajo del iPhone no puede leer el balance
+    const data = db.proyectos[PROY].data;
+    data.deudas = [{ id: 'd1', nombre: 'Visa', saldo: 100000, cuotaMensual: 20000, activa: true }, { id: 'd2', nombre: 'Préstamo', saldo: 50000, cuotaMensual: 8000, activa: true }];
+    data.presupuestos = { alimentacion: 10000, vivienda: 100000, salud: 0 };
+    data.meses[mesHoy] = {
+      ingresos: [{ id: 'i1', nombre: 'Sueldo', monto: 300000 }, { id: 'i2', nombre: 'Extra', monto: 20000 }],
+      gastos: [{ id: 'g1', categoria: 'vivienda', nombre: 'Alquiler', monto: 70000 }, { id: 'g2', categoria: 'alimentacion', nombre: 'Supermercado / almacén', monto: 9000 }],
+      movimientos: [
+        { id: 'a', fecha: mesHoy + '-02', categoria: 'vivienda', fila: 'Alquiler', monto: 70000, nota: null },
+        { id: 'b', fecha: mesHoy + '-05', categoria: 'alimentacion', fila: 'Supermercado / almacén', monto: 4000, nota: 'Coto' },
+        { id: 'c', fecha: mesHoy + '-05', categoria: 'alimentacion', fila: 'Supermercado / almacén', monto: 5000, nota: 'Verdulería' },
+      ],
+      deudasPagadas: { d1: { cuotaActual: 1, saldo: 120000, activa: true } },
+    };
+    db.pendientes.push({ id: crypto.randomUUID(), proyecto_id: PROY, estado: 'pendiente', tipo: 'gasto', monto: 1500, comercio: 'Kiosco', creado_en: new Date().toISOString() });
+    const r = await llamar('GET', '/resumen', d);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.mes, mesHoy); assert.equal(r.json.existe, true);
+    assert.equal(r.json.ingresos, 320000); assert.equal(r.json.gastos, 79000);
+    assert.equal(r.json.cuotas_pagadas, 20000);                           // solo la Visa: es la única marcada como pagada este mes
+    assert.equal(r.json.te_queda, 221000);
+    assert.equal(r.json.pct_usado, 31);                                   // (79000 + 20000) / 320000 = 30,9 %
+    assert.equal(r.json.deuda_total, 150000);
+    assert.deepEqual(r.json.presupuestos.map((p) => [p.categoria, p.gastado, p.tope, p.pct]), [['alimentacion', 9000, 10000, 90], ['vivienda', 70000, 100000, 70]]);   // sin el de tope 0; el más cerca de pasarse primero
+    assert.deepEqual(r.json.ultimos.map((x) => x.concepto), ['Verdulería', 'Coto', 'Alquiler']);   // más reciente primero; el mismo día, el último cargado
+    assert.equal(r.json.pendientes.cantidad, 1); assert.equal(r.json.pendientes.items[0].comercio, 'Kiosco');
+  });
+  await prueba('GET /resumen: si el mes actual todavía no existe -> ceros y existe:false (no muestra otro mes)', async () => {
+    const { token } = crearToken('detector');
+    const r = await llamar('GET', '/resumen', token);
+    assert.equal(r.status, 200); assert.equal(r.json.existe, false);
+    assert.equal(r.json.te_queda, 0); assert.equal(r.json.pct_usado, 0); assert.deepEqual(r.json.ultimos, []);
+    assert.equal(r.json.pendientes.cantidad, 0);
+  });
+
   // ---------- /gasto ----------
   await prueba('POST /gasto: crea el mes actual copiando el anterior (creadoPor atajo) y suma a la fila acumuladora', async () => {
     const { token } = crearToken('gasto');

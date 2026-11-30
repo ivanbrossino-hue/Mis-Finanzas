@@ -1,0 +1,25 @@
+<resources>
+    <color name="verde">#00361A</color>
+    <color name="verde_claro">#C8F24D</color>
+    <color name="fondo">#F4F6F3</color>
+    <color name="texto">#1A1C1C</color>
+    <color name="texto_suave">#5B635C</color>
+    <color name="ok">#2E7D32</color>
+    <color name="alerta">#B26A00</color>
+    <color name="error">#BA1A1A</color>
+    <color name="borde">#D5DCD3</color>
+
+    <!-- Fondo de la app completa (mismo verde oscuro que la app web) -->
+    <color name="app_bg">#04170F</color>
+
+    <!-- Widgets: tema claro (el oscuro está en values-night/colors.xml) -->
+    <color name="widget_bg">#F4FAF6</color>
+    <color name="widget_stroke">#D5E5DC</color>
+    <color name="widget_text">#0B2A1D</color>
+    <color name="widget_muted">#52705F</color>
+    <color name="widget_track">#D5E5DC</color>
+    <color name="widget_pos">#0B7A4B</color>
+    <color name="widget_neg">#BE123C</color>
+    <color name="widget_warn">#B45309</color>
+    <color name="widget_btn">#E3F1E9</color>
+</resources>

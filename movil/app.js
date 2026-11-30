@@ -1523,6 +1523,9 @@
     if (!sect) return;
     sect.style.display = puedeAtajos() ? '' : 'none';
     if (!puedeAtajos()) return;
+    // Solo dentro del APK de Android: acceso a la pantalla nativa del detector de pagos
+    var apkBtn = document.getElementById('apkDetectorBtn');
+    if (apkBtn) apkBtn.style.display = window.MisFinanzasApk ? '' : 'none';
     var cont = document.getElementById('atajosLista');
     sbClient.from('tokens_atajo').select('id,dispositivo,alcance,creado_en,ultimo_uso,revocado')
       .order('creado_en', { ascending: false }).then(function (res) {
@@ -1558,6 +1561,7 @@
     }
     document.getElementById('atajoIos').onclick = function () { elegir('gasto'); };
     document.getElementById('atajoAnd').onclick = function () { elegir('detector'); };
+    if (window.MisFinanzasApk) elegir('detector');   // dentro del APK de Android lo normal es conectar este mismo celular
     document.getElementById('mCancel').onclick = cerrarModal;
     document.getElementById('atajoGenerar').onclick = function () {
       var nombre = document.getElementById('atajoNombre').value.trim().slice(0, 60);
@@ -1570,13 +1574,19 @@
       }).then(function (res) {
         atajoEnCurso = false;
         if (res.error) { toast('No se pudo crear el código (' + (res.error.message || 'error') + ')'); return; }
-        mostrarTokenAtajo(token, nombre);
+        mostrarTokenAtajo(token, nombre, alcance);
         renderAtajos();
       }, function () { atajoEnCurso = false; toast('No se pudo crear el código.'); });
     };
   }
-  function mostrarTokenAtajo(token, nombre) {
+  function mostrarTokenAtajo(token, nombre, alcance) {
+    // Dentro del APK de Android el código de tipo detector se guarda solo en la app (sin copiar y pegar)
+    var conectado = false;
+    if (alcance === 'detector' && window.MisFinanzasApk && window.MisFinanzasApk.guardarDetector) {
+      try { conectado = window.MisFinanzasApk.guardarDetector(token, ATAJO_URL_BASE) === true; } catch (e) {}
+    }
     abrirModal('<h3>Código de «' + escapeHtml(nombre) + '»</h3>' +
+      (conectado ? '<p class="sub"><b>✔ Este celular ya quedó conectado</b> al detector de pagos: no hace falta copiar nada. Igual podés guardar el código por si lo necesitás.</p>' : '') +
       '<p class="sub"><b>Copialo ahora:</b> por seguridad no se vuelve a mostrar. Si lo perdés, revocá este celular y generá otro.</p>' +
       '<div class="tok-box" id="tokTexto">' + escapeHtml(token) + '</div>' +
       '<div class="modal-actions" style="justify-content:flex-start"><button class="btn btn-primary" id="tokCopiar">Copiar código</button></div>' +
@@ -1928,6 +1938,16 @@
     mostrarBotonVincular(true);
   }
   function iniciarLoginGoogle() {
+    // Dentro del APK de Android: Google no deja iniciar sesión dentro de un WebView, así que el
+    // login se hace en el navegador (Chrome Custom Tab) y vuelve a la app por misfinanzas://auth
+    // (esa dirección tiene que estar en Supabase > Authentication > URL Configuration > Redirect URLs).
+    if (window.MisFinanzasApk && window.MisFinanzasApk.abrirLoginGoogle) {
+      sbClient.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: 'misfinanzas://auth', skipBrowserRedirect: true } }).then(function (r) {
+        if (r && r.data && r.data.url) window.MisFinanzasApk.abrirLoginGoogle(r.data.url);
+        else toast('No se pudo iniciar el login con Google.');
+      });
+      return;
+    }
     sbClient.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin + window.location.pathname } });
   }
 
@@ -2145,6 +2165,12 @@
     return !!cuentaBase && JSON.stringify(estado) !== JSON.stringify(cuentaBase);
   }
 
+  // En el APK de Android: avisa que se guardó algo para que los widgets se actualicen (la app nativa
+  // limita la frecuencia, así que se puede llamar en cada guardado sin gastar pedidos de más).
+  function avisarApk() {
+    try { if (window.MisFinanzasApk && window.MisFinanzasApk.refrescarWidgets) window.MisFinanzasApk.refrescarWidgets(); } catch (e) {}
+  }
+
   function guardarEnProyecto() {
     if (!modoCuenta || !miProyectoId || guardandoCuenta || miRol === 'lector') return Promise.resolve({ ok: false, omitido: true });
     if (!window.MFSync) { console.error('Falta sync-merge.js: no se guarda en la nube para no pisar datos de otros.'); return Promise.resolve({ ok: false, error: 'sin sync-merge' }); }
@@ -2181,6 +2207,7 @@
       }
       if (r.ok) {
         avisarActividad();
+        avisarApk();
         if (hayCambiosSinSubir()) guardar(); // se tocó algo mientras se guardaba
       } else if (r.conflicto) {
         toast('Hay cambios de otro dispositivo en curso. Reintento en unos segundos…');
@@ -4624,6 +4651,9 @@
     document.getElementById('qrScanClose').onclick = cerrarEscanerQR;
     document.getElementById('bcClose').onclick = cerrarEscanerBarras;
     document.getElementById('atajoNuevoBtn').onclick = modalNuevoAtajo;
+    document.getElementById('apkDetectorBtn').onclick = function () {
+      try { window.MisFinanzasApk.abrirDetector(); } catch (e) { toast('No se pudo abrir el detector.'); }
+    };
     document.getElementById('atajosLista').addEventListener('click', function (e) {
       var b = e.target.closest('[data-revocar]');
       if (b) revocarAtajo(b.getAttribute('data-revocar'), b.getAttribute('data-nombre'));
@@ -4722,8 +4752,22 @@
     } else if (accion === 'chat') {
       // pequeño respiro para que termine de resolverse el login antes de abrir el chat
       setTimeout(abrirChat, 700);
+    } else if (accion === 'qr') {
+      // (widget del APK) abre el lector de QR de tickets; mismo respiro que el chat por el login
+      setTimeout(abrirEscanerQR, 700);
     }
   }
+
+  // Botón "atrás" del APK de Android: cierra lo que esté abierto (lectores, ventanas, asistente)
+  // antes de salir de la app. Devuelve true si cerró algo.
+  window.mfAtras = function () {
+    function abierto(id) { var el = document.getElementById(id); return !!(el && el.classList.contains('open')); }
+    if (abierto('qrScanBack')) { cerrarEscanerQR(); return true; }
+    if (abierto('bcScanBack')) { cerrarEscanerBarras(); return true; }
+    if (abierto('modalBack')) { cerrarModal(); return true; }
+    if (abierto('chatBack')) { cerrarChat(); return true; }
+    return false;
+  };
 
   // Puente mínimo hacia asistente.js (pantalla de voz y reproductor): le da acceso
   // al chat existente sin duplicar su lógica ni exponer el estado de la app.

@@ -50,7 +50,8 @@ const ORIGENES_AUTOMATICOS = ["android-notif", "ios-comprobante"];
 // Qué puede hacer cada alcance de token (mínimo privilegio)
 const PERMISOS: Record<string, string[]> = {
   gasto: ["config", "gasto", "propuesta", "deshacer"],
-  detector: ["config", "propuesta", "confirmar", "ignorar", "deshacer"],
+  // "resumen" (solo lectura de totales) lo usan los widgets del APK de Android
+  detector: ["config", "resumen", "propuesta", "confirmar", "ignorar", "deshacer"],
 };
 
 // Mensaje legible (en español) por defecto para cada código de error. Todas las respuestas de error llevan {error, mensaje}.
@@ -536,6 +537,7 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
   const [a, b, c] = ruta;
   let accion = "";
   if (req.method === "GET" && a === "config" && !b) accion = "config";
+  else if (req.method === "GET" && a === "resumen" && !b) accion = "resumen";
   else if (req.method === "POST" && a === "gasto" && !b) accion = "gasto";
   else if (req.method === "POST" && a === "propuesta" && !b) accion = "propuesta";
   else if (req.method === "POST" && a === "propuesta" && b && c === "confirmar") accion = "confirmar";
@@ -571,6 +573,64 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
       categorias: Object.keys(CATEGORIAS).map((id) => ({ id, nombre: (data.catNombres && data.catNombres[id]) || CATEGORIAS[id], filaPorDefecto: nombreAcumulador(id) })),
       conceptos,
       comercios: Object.fromEntries(Object.entries(comercios).map(([k, v]) => [k, { categoria: v.categoria, concepto: v.concepto }])),
+    });
+  }
+
+  // ---------- GET /resumen  (solo lectura: alimenta los widgets del APK de Android)
+  // Mismas cuentas que la app (movil/app.js): te queda = ingresos − gastos − cuotas de deudas YA marcadas
+  // como pagadas este mes; % usado = (gastos + cuotas pagadas) / ingresos. Solo devuelve totales y los
+  // últimos movimientos del mes actual (hora Argentina); si el mes todavía no existe, todo en cero (existe:false).
+  if (accion === "resumen") {
+    const r = await rest(`proyectos?id=eq.${s.proyectoId}&select=data`);
+    if (!r.ok) throw new ErrorApi(502, "no_pude_leer");
+    const filas = await r.json();
+    if (!filas[0]) throw new ErrorApi(404, "proyecto_inexistente");
+    const data = filas[0].data ?? {};
+    const mk = hoyAR().slice(0, 7);
+    const m = (data.meses || {})[mk];
+    const suma = (lista: any[], campo: string) => (lista || []).reduce((t: number, x: any) => t + (Number(x?.[campo]) || 0), 0);
+    const ingresos = m ? redondear(suma(m.ingresos, "monto")) : 0;
+    const gastos = m ? redondear(suma(m.gastos, "monto")) : 0;
+    const pagos = (m && m.deudasPagadas) || {};
+    const cuotasPagadas = redondear((data.deudas || []).reduce((t: number, d: any) => t + (pagos[d?.id] ? (Number(d.cuotaMensual) || 0) : 0), 0));
+
+    const gastadoPorCat: Record<string, number> = {};
+    for (const g of (m?.gastos || [])) gastadoPorCat[g.categoria] = (gastadoPorCat[g.categoria] || 0) + (Number(g.monto) || 0);
+    const presupuestos = Object.entries(data.presupuestos || {})
+      .map(([id, tope]) => ({ id, tope: Number(tope) || 0 }))
+      .filter((p) => p.tope > 0 && CATEGORIAS[p.id])
+      .map((p) => {
+        const gastado = redondear(gastadoPorCat[p.id] || 0);
+        return { categoria: p.id, nombre: nombreVisible(data, p.id), gastado, tope: p.tope, pct: Math.round((gastado / p.tope) * 100) };
+      })
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 5);
+
+    // Más reciente primero; en el mismo día, el último que se cargó
+    const ultimos = ((m?.movimientos) || [])
+      .map((mv: any, i: number) => ({ mv, i }))
+      .sort((x: any, y: any) => ((x.mv.fecha || "") === (y.mv.fecha || "") ? y.i - x.i : ((x.mv.fecha || "") < (y.mv.fecha || "") ? 1 : -1)))
+      .slice(0, 6)
+      .map(({ mv }: any) => ({
+        fecha: mv.fecha || null, concepto: limpiarTexto(mv.nota || mv.fila || "", 60),
+        categoria: mv.categoria, nombre_categoria: nombreVisible(data, mv.categoria) || null, monto: Number(mv.monto) || 0,
+      }));
+
+    // Pagos detectados (Android/iPhone) que esperan confirmación en la app
+    const pr = await rest(`movimientos_pendientes?proyecto_id=eq.${s.proyectoId}&estado=eq.pendiente&select=tipo,monto,comercio&order=creado_en.desc&limit=50`);
+    const pend: any[] = pr.ok ? await pr.json() : [];
+
+    return json({
+      mes: mk, existe: !!m, generado: new Date().toISOString(),
+      ingresos, gastos, cuotas_pagadas: cuotasPagadas,
+      te_queda: redondear(ingresos - gastos - cuotasPagadas),
+      pct_usado: ingresos > 0 ? Math.round(((gastos + cuotasPagadas) / ingresos) * 100) : 0,
+      deuda_total: redondear(suma(data.deudas, "saldo")),
+      presupuestos, ultimos,
+      pendientes: {
+        cantidad: pend.length,
+        items: pend.slice(0, 3).map((p: any) => ({ tipo: p.tipo, monto: Number(p.monto) || 0, comercio: p.comercio ? limpiarTexto(p.comercio, 40) : null })),
+      },
     });
   }
 

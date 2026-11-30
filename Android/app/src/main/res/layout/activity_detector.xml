@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/verde"
+        android:paddingStart="20dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="16dp"
+        android:text="Mis Finanzas · Detector de pagos"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- 1. Acceso a notificaciones -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="1 · Acceso a las notificaciones"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAcceso"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnAcceso"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_primary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Abrir el acceso a notificaciones"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Si Android dice «Ajuste restringido» (pasa con las apps instaladas fuera de la Play Store): Ajustes → Apps → Mis Finanzas → menú ⋮ (arriba a la derecha) → «Permitir ajustes restringidos». Después volvé a abrir el acceso y activalo."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- 2. Conexión -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="2 · Conexión con Mis Finanzas"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="En la app web: Ajustes → Atajos del celular → Conectar un celular → elegí «Android». Copiá el código (empieza con mfa_) y pegalo acá. Se muestra una sola vez."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/etToken"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="Código de acceso (mfa_…)"
+                    android:inputType="textNoSuggestions"
+                    android:maxLines="1"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/etUrl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="Dirección del servicio"
+                    android:inputType="textUri"
+                    android:maxLines="1"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnGuardar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_primary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Guardar y probar"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/tvConexion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- 3. Qué hace con cada pago -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3 · Qué hace con cada pago"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rgModo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp">
+
+                    <RadioButton
+                        android:id="@+id/rbHibrido"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Híbrido: registra solo los comercios que ya categorizaste antes; los nuevos quedan en Pendientes"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbTodo"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Todo automático: registra todo con la categoría que sugiere la IA (se puede deshacer 10 minutos)"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbPropuestas"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Solo propuestas: nada se registra solo, todo queda en Pendientes"
+                        android:textSize="13sp" />
+                </RadioGroup>
+            </LinearLayout>
+
+            <!-- 4. Avisos y batería -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="4 · Avisos y batería"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Con los avisos activados la app te cuenta qué registró (con botón Deshacer). En Xiaomi/HyperOS además: Ajustes → Apps → Mis Finanzas → Inicio automático (activar) y Ahorro de batería → «Sin restricciones»; si no, el sistema puede cerrar la app y perderse pagos."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnAvisos"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_secondary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Permitir avisos de la app"
+                    android:textAllCaps="false"
+                    android:textColor="@color/verde" />
+
+                <Button
+                    android:id="@+id/btnBateria"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_secondary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Abrir ajustes de batería"
+                    android:textAllCaps="false"
+                    android:textColor="@color/verde" />
+            </LinearLayout>
+
+            <!-- 5. Prueba -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="5 · Probar sin esperar un pago"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Manda un pago de ejemplo de $ 1. Queda como propuesta en Pendientes de la app web (no se registra solo): ahí lo ignorás."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnPrueba"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_secondary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Enviar pago de prueba"
+                    android:textAllCaps="false"
+                    android:textColor="@color/verde" />
+            </LinearLayout>
+
+            <!-- Registro -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Registro de notificaciones"
+                    android:textColor="@color/texto"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Lo que leyó de Mercado Pago y qué pasó con cada una. Queda solo en este celular."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvVacio"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Todavía no llegó ninguna notificación de Mercado Pago."
+                    android:textColor="@color/texto_suave"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:id="@+id/listaRegistro"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <Button
+                    android:id="@+id/btnCopiar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_secondary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Copiar registro"
+                    android:textAllCaps="false"
+                    android:textColor="@color/verde" />
+
+                <Button
+                    android:id="@+id/btnLimpiar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_secondary"
+                    android:minHeight="48dp"
+                    android:stateListAnimator="@null"
+                    android:text="Borrar registro"
+                    android:textAllCaps="false"
+                    android:textColor="@color/verde" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
