@@ -708,13 +708,14 @@ svg { flex-shrink: 0; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin: 4px 0; }
   .phead-text { display: block; margin-right: auto; }
   .phead-sub { font-size: 13.5px; font-weight: 600; color: var(--muted); }
-  .phead-title { margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -1.6px; line-height: 1.1; }
+  .phead-title { margin: 0; font-size: clamp(40px, 2.6vw, 58px); font-weight: 700; letter-spacing: -1.6px; line-height: 1.1; }
   .page-head .mnav { max-width: none; min-width: 260px; }
   .desk-seg { display: flex; padding: 3px; border-radius: 22px; }
   .desk-seg .sgb { height: 38px; padding: 0 18px; font-size: 13px; border-radius: 19px; }
   body:not([data-pagina="resumen"]) .desk-seg { display: none; }
-  .main { padding: 0 40px 24px; }
-  .canvas { max-width: 1280px; margin: 0 auto; }
+  .main { padding: 0 32px 24px; }
+  /* Ocupa todo el ancho de la ventana (el tope solo evita estirar de más en pantallas gigantes) */
+  .canvas { max-width: 2400px; margin: 0 auto; }
 
   /* ---- Botones flotantes: esquina inferior derecha de la ventana ---- */
   .fabs { right: 32px; bottom: 32px; }
@@ -739,8 +740,8 @@ svg { flex-shrink: 0; }
   .hero { justify-content: space-between; }
   .hero-num { font-size: clamp(36px, 3.7vw, 56px); letter-spacing: -2px; white-space: nowrap; }
   .desk-row .card.pad { padding: 22px 24px; }
-  #evoCard .evo-canvas-wrap { height: 290px; }
-  .askbar { width: 100%; max-width: 780px; margin: 6px auto 0; padding: 14px 16px; border-radius: 32px; flex-direction: column; gap: 12px; }
+  #evoCard .evo-canvas-wrap { height: clamp(280px, 15vw, 400px); }
+  .askbar { width: 100%; max-width: clamp(780px, 48vw, 1000px); margin: 6px auto 0; padding: 14px 16px; border-radius: 32px; flex-direction: column; gap: 12px; }
   .askbar .chip { height: 36px; padding: 0 16px; }
   body[data-pagina="resumen"] .fabo { display: none; }
 
