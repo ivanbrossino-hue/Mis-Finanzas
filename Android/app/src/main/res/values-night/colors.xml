@@ -1,11 +1,17 @@
 <resources>
-    <color name="widget_bg">#0A2519</color>
-    <color name="widget_stroke">#17402D</color>
-    <color name="widget_text">#EAF7F0</color>
-    <color name="widget_muted">#8DB3A0</color>
-    <color name="widget_track">#1E3A2E</color>
-    <color name="widget_pos">#4DE0A0</color>
-    <color name="widget_neg">#FDA4AF</color>
-    <color name="widget_warn">#FCD34D</color>
-    <color name="widget_btn">#12382A</color>
+    <color name="widget_text">#FFFFFF</color>
+    <color name="widget_muted">#BDFFFFFF</color>
+    <color name="widget_track">#24FFFFFF</color>
+    <color name="widget_pos">#8CE8BC</color>
+    <color name="widget_neg">#FFB3A7</color>
+    <color name="widget_warn">#FFD99A</color>
+    <color name="widget_glass_base">#8C0D1A14</color>
+    <color name="widget_glass_a">#2BFFFFFF</color>
+    <color name="widget_glass_b">#0DFFFFFF</color>
+    <color name="widget_glass_c">#1AFFFFFF</color>
+    <color name="widget_rim">#38FFFFFF</color>
+    <color name="widget_hl">#61FFFFFF</color>
+    <color name="widget_btn_a">#33FFFFFF</color>
+    <color name="widget_btn_b">#12FFFFFF</color>
+    <color name="widget_btn_rim">#3DFFFFFF</color>
 </resources>

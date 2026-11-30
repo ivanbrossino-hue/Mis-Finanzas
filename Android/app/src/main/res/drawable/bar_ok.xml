@@ -10,7 +10,10 @@
         <clip>
             <shape android:shape="rectangle">
                 <corners android:radius="5dp" />
-                <solid android:color="@color/widget_pos" />
+                <gradient
+                    android:angle="0"
+                    android:endColor="#10B981"
+                    android:startColor="#34D399" />
             </shape>
         </clip>
     </item>

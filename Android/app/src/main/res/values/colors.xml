@@ -12,14 +12,22 @@
     <!-- Fondo de la app completa (mismo verde oscuro que la app web) -->
     <color name="app_bg">#04170F</color>
 
-    <!-- Widgets: tema claro (el oscuro está en values-night/colors.xml) -->
-    <color name="widget_bg">#F4FAF6</color>
-    <color name="widget_stroke">#D5E5DC</color>
-    <color name="widget_text">#0B2A1D</color>
-    <color name="widget_muted">#52705F</color>
-    <color name="widget_track">#D5E5DC</color>
-    <color name="widget_pos">#0B7A4B</color>
+    <!-- Widgets "Liquid Glass": tema claro (el oscuro está en values-night/colors.xml).
+         Los widgets de Android no pueden desenfocar lo de atrás: el vidrio se arma con una base
+         translúcida + degradado + borde de luz + línea de brillo arriba. -->
+    <color name="widget_text">#0E2A20</color>
+    <color name="widget_muted">#B80E2A20</color>
+    <color name="widget_track">#1F0E2A20</color>
+    <color name="widget_pos">#0B7A55</color>
     <color name="widget_neg">#BE123C</color>
     <color name="widget_warn">#B45309</color>
-    <color name="widget_btn">#E3F1E9</color>
+    <color name="widget_glass_base">#99FFFFFF</color>
+    <color name="widget_glass_a">#A3FFFFFF</color>
+    <color name="widget_glass_b">#47FFFFFF</color>
+    <color name="widget_glass_c">#70FFFFFF</color>
+    <color name="widget_rim">#F2FFFFFF</color>
+    <color name="widget_hl">#FFFFFFFF</color>
+    <color name="widget_btn_a">#C7FFFFFF</color>
+    <color name="widget_btn_b">#66FFFFFF</color>
+    <color name="widget_btn_rim">#FAFFFFFF</color>
 </resources>

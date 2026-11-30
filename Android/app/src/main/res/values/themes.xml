@@ -13,5 +13,14 @@
         <item name="android:statusBarColor">@color/app_bg</item>
         <item name="android:navigationBarColor">@color/app_bg</item>
         <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:windowAnimationStyle">@style/Anim.App</item>
+    </style>
+
+    <!-- Transiciones de la app al abrirse y cerrarse -->
+    <style name="Anim.App" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/abrir_entra</item>
+        <item name="android:activityOpenExitAnimation">@android:anim/fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/cerrar_sale</item>
     </style>
 </resources>

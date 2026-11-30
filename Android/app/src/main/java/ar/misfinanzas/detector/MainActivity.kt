@@ -1,6 +1,8 @@
 package ar.misfinanzas.detector
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -10,6 +12,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -18,6 +25,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
@@ -31,6 +40,9 @@ import java.io.File
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
+    private lateinit var raiz: FrameLayout
+    private var velo: FrameLayout? = null            // pantalla de apertura (logo) que cubre la web mientras carga
+    private var pulso: ObjectAnimator? = null
     private var archivoCb: ValueCallback<Array<Uri>>? = null
     private var fotoArchivo: File? = null
     private var fotoUri: Uri? = null
@@ -43,7 +55,10 @@ class MainActivity : Activity() {
 
         web = WebView(this)
         web.setBackgroundColor(getColor(R.color.app_bg))
-        setContentView(web)
+        raiz = FrameLayout(this)
+        raiz.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setContentView(raiz)
+        mostrarVelo()
 
         with(web.settings) {
             javaScriptEnabled = true
@@ -96,6 +111,58 @@ class MainActivity : Activity() {
         archivoCb = null
         web.destroy()
         super.onDestroy()
+    }
+
+    // ---------- Animación de apertura ----------
+
+    /** El logo aparece con un resorte suave y late mientras carga la web; cuando la web está lista, se disuelve. */
+    private fun mostrarVelo() {
+        val dp = resources.displayMetrics.density
+        val v = FrameLayout(this)
+        v.setBackgroundColor(getColor(R.color.app_bg))
+        v.isClickable = true                      // no deja pasar toques a la web mientras tanto
+        val logo = ImageView(this)
+        logo.setImageResource(R.mipmap.ic_launcher)
+        logo.scaleType = ImageView.ScaleType.FIT_CENTER
+        val lado = (96 * dp).toInt()
+        v.addView(logo, FrameLayout.LayoutParams(lado, lado, Gravity.CENTER))
+        raiz.addView(v, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        velo = v
+
+        logo.alpha = 0f
+        logo.scaleX = 0.82f
+        logo.scaleY = 0.82f
+        logo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420)
+            .setInterpolator(OvershootInterpolator(1.2f))
+            .withEndAction {
+                if (velo != null) {
+                    pulso = ObjectAnimator.ofPropertyValuesHolder(
+                        logo,
+                        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.07f),
+                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.07f),
+                    ).apply {
+                        duration = 800
+                        repeatCount = ObjectAnimator.INFINITE
+                        repeatMode = ObjectAnimator.REVERSE
+                        start()
+                    }
+                }
+            }
+            .start()
+        v.postDelayed({ quitarVelo() }, 6000)    // por si la web demora: el velo nunca queda para siempre
+    }
+
+    /** La web "florece" (entra con un poco de escala y transparencia) mientras el logo crece y se desvanece. */
+    private fun quitarVelo() {
+        val v = velo ?: return
+        velo = null
+        pulso?.cancel()
+        web.alpha = 0f
+        web.scaleX = 0.97f
+        web.scaleY = 0.97f
+        web.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(DecelerateInterpolator()).start()
+        v.getChildAt(0)?.animate()?.scaleX(1.25f)?.scaleY(1.25f)?.alpha(0f)?.setDuration(320)?.start()
+        v.animate().alpha(0f).setDuration(420).withEndAction { raiz.removeView(v) }.start()
     }
 
     // ---------- Qué abrir ----------
@@ -154,6 +221,10 @@ class MainActivity : Activity() {
             if (esPropia(u)) return false
             abrirAfuera(u)
             return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            quitarVelo()   // la primera página lista (o la de "sin conexión") descubre la app
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {

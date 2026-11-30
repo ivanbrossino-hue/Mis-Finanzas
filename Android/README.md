@@ -38,6 +38,10 @@ Se agregan desde la pantalla de inicio (mantené apretado un espacio vacío → 
 | Presupuestos | 4×2 | Las categorías más cerca de pasarse de su tope (barra verde, ámbar desde 75 %, roja desde 100 %). |
 | Movimientos y pendientes | 4×3 | Los últimos movimientos del mes y cuántos pagos esperan confirmación. |
 
+**Estilo «Liquid Glass».** Los widgets usan el mismo lenguaje visual que la web: fondo de vidrio translúcido (degradado de luz, borde brillante y línea de brillo arriba), botones de vidrio y barras con degradado, en claro y oscuro (`values/colors.xml` y `values-night/colors.xml`, fondos en `drawable/widget_bg.xml` y `widget_btn.xml`). Android no deja desenfocar lo que hay detrás de un widget ni animarlo, así que el efecto es el vidrio sobre tu fondo de pantalla, sin desenfoque ni movimiento.
+
+**Animación de apertura.** Al abrir la app aparece el logo con un resorte suave y late mientras carga la web; cuando la web está lista, el logo se agranda y se disuelve y la web entra con un fundido (`MainActivity.mostrarVelo/quitarVelo`). Además hay transición de pantalla al abrir/cerrar (`res/anim`, tema `Theme.App`) y, en Android 12+, la pantalla de inicio del sistema con el logo sobre el verde de la app (`res/values-v31/themes.xml`).
+
 **Los widgets de Android no son en tiempo real.** Se dibujan desde la última copia guardada del resumen
 (`GET /resumen` de `gasto-rapido`) y esa copia se renueva:
 

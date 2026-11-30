@@ -1,0 +1,11 @@
+<resources>
+    <!-- Android 12+: pantalla de inicio del sistema con el logo sobre el verde de la app (después sigue el velo con el mismo logo) -->
+    <style name="Theme.App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/app_bg</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:windowAnimationStyle">@style/Anim.App</item>
+        <item name="android:windowSplashScreenBackground">@color/app_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icono</item>
+    </style>
+</resources>

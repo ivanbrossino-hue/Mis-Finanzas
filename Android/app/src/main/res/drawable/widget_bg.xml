@@ -1,9 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/widget_bg" />
-    <corners android:radius="22dp" />
-    <stroke
-        android:width="1dp"
-        android:color="@color/widget_stroke" />
-</shape>
+<!-- Vidrio: 1) base translúcida (da contraste al texto sobre cualquier fondo de pantalla),
+     2) degradado de luz con borde, 3) línea de brillo en el borde de arriba -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/widget_glass_base" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:centerColor="@color/widget_glass_b"
+                android:endColor="@color/widget_glass_c"
+                android:startColor="@color/widget_glass_a" />
+            <corners android:radius="26dp" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/widget_rim" />
+        </shape>
+    </item>
+    <item
+        android:left="24dp"
+        android:right="24dp"
+        android:top="1dp"
+        android:height="1dp"
+        android:gravity="top">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="@color/widget_hl"
+                android:endColor="#00FFFFFF"
+                android:startColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>
