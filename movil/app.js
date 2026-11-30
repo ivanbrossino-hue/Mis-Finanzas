@@ -80,7 +80,7 @@
     var h = document.documentElement;
     h.classList.remove('oscuro', 'claro'); h.classList.add(t);
     var meta = document.getElementById('metaTheme');
-    if (meta) meta.setAttribute('content', t === 'claro' ? '#F3FAF6' : '#04170F');
+    if (meta) meta.setAttribute('content', t === 'claro' ? '#EAF1F6' : '#07110D');
     if (guardarEleccion) { try { localStorage.setItem(TEMA_KEY, t); } catch (e) {} }
     var bc = document.getElementById('temaClaroBtn'), bo = document.getElementById('temaOscuroBtn');
     if (bc) bc.classList.toggle('sel', t === 'claro');
@@ -2574,6 +2574,7 @@
   function render(animate) {
     if (animate === undefined) animate = true;
     document.getElementById('monthLabel').textContent = mesKeyLabel(mesActivo);
+    actualizarSubtitulo();
     var hoyBtn = document.getElementById('hoyBtn');
     if (hoyBtn) hoyBtn.style.display = (mesActivo === mesActualKey()) ? 'none' : '';
     renderKPIs(animate);
@@ -2597,12 +2598,19 @@
 
   // Cambia entre las páginas completas de la app (no apiladas: solo una visible a la vez)
   var PAGINAS = ['resumen', 'gastos', 'deudas', 'historial', 'analiticas', 'ajustes'];
-  var TITULOS_PAGINA = { resumen: 'Inicio', gastos: 'Gastos', deudas: 'Deudas', historial: 'Historial', analiticas: 'Análisis', ajustes: 'Ajustes' };
+  var TITULOS_PAGINA = { resumen: 'Mis Finanzas', gastos: 'Gastos', deudas: 'Deudas', historial: 'Historial', analiticas: 'Análisis', ajustes: 'Ajustes' };
   var paginaAntesDeAjustes = 'resumen';
+  // Subtítulo del encabezado: el mes que se está mirando (Historial y Ajustes no filtran por mes)
+  function actualizarSubtitulo() {
+    var sub = document.getElementById('pageSub'); if (!sub) return;
+    sub.textContent = (vistaActual === 'historial' || vistaActual === 'ajustes') ? '' : mesKeyLabel(mesActivo);
+  }
   function mostrarPagina(nombre) {
     if (nombre !== 'ajustes') paginaAntesDeAjustes = nombre;
     vistaActual = nombre;
     var tit = document.getElementById('pageTitle'); if (tit) tit.textContent = TITULOS_PAGINA[nombre] || '';
+    var hd = document.getElementById('hdr'); if (hd) hd.classList.toggle('inicio', nombre === 'resumen');
+    actualizarSubtitulo();
     // El selector de mes aplica a todo menos Historial (tiene su propio filtro) y Ajustes
     var mnav = document.getElementById('mnav'); if (mnav) mnav.style.display = (nombre === 'historial' || nombre === 'ajustes') ? 'none' : '';
     marcarNavActivo(nombre === 'ajustes' ? null : nombre);
@@ -2688,8 +2696,10 @@
       fill.style.width = Math.min(100, pct) + '%';
       fill.style.background = pct > 100 ? 'var(--bad)' : (pct >= 75 ? 'var(--warn)' : 'var(--accent)');
     }
+    var hIng = document.getElementById('heroIng'); if (hIng) hIng.textContent = saldoOculto ? '$ ••••••' : fmt(ing);
+    var hGas = document.getElementById('heroGas'); if (hGas) hGas.textContent = saldoOculto ? '$ ••••••' : fmt(gas + pagadas);
     document.getElementById('heroBalDelta').innerHTML = ing > 0
-      ? '<span>Gastaste ' + (saldoOculto ? '$ ••••••' : fmt(gas + pagadas)) + ' de ' + (saldoOculto ? '$ ••••••' : fmt(ing)) + '</span><span>' + pct + '%</span>'
+      ? '<span>Ya usaste el ' + pct + '% de lo que ingresó</span><span></span>'
       : '<span>Todavía no cargaste ingresos este mes</span><span></span>';
     var desg = document.getElementById('heroDesglose');
     if (desg) desg.textContent = saldoOculto ? '' : (fmt(gas) + ' en gastos · ' + fmt(pagadas) + ' en cuotas pagadas · deuda total ' + fmt(totalDeuda()));
@@ -2744,18 +2754,20 @@
       '<g transform="rotate(-90 60 60)" fill="none" stroke-width="14">' + segs + '</g></svg>' +
       '<div class="donut-center"><b>' + (saldoOculto ? '$ ••••' : fmtCorto(total)) + '</b><span class="rs">gastado</span></div></div>';
 
-    var legend = '<div class="legend">';
-    // Una fila por cada color de la dona (cada categoría tiene el suyo, sin repetir)
+    // Mosaicos: una tarjeta de vidrio por categoría (nombre, monto, barra y % del gasto total)
+    var tiles = '<div class="cat-tiles">';
     data.forEach(function (d, i) {
       var pct = Math.round((d.v / total) * 100);
-      legend += '<div class="legend-row" style="animation-delay:' + (0.15 + i * 0.05).toFixed(2) + 's">' +
-        '<span class="legend-dot" style="background:' + d.c.color + '"></span>' +
-        '<span class="legend-name">' + escapeHtml(getCatNombre(d.c.id)) + '</span>' +
-        '<span class="legend-pct">' + (pct === 0 && d.v > 0 ? '<1' : pct) + '%</span></div>';
+      var pctTxt = (pct === 0 && d.v > 0 ? '<1' : pct) + '%';
+      tiles += '<div class="ctile" style="animation-delay:' + (0.15 + i * 0.05).toFixed(2) + 's">' +
+        '<div class="cn">' + escapeHtml(getCatNombre(d.c.id)) + '</div>' +
+        '<div class="ca">' + (saldoOculto ? '$ ••••' : fmt(d.v)) + '</div>' +
+        '<div class="cb"><i style="width:' + Math.max(3, pct) + '%;background:' + d.c.color + '"></i></div>' +
+        '<div class="cp" style="color:' + d.c.color + '">' + pctTxt + '</div></div>';
     });
-    legend += '</div>';
+    tiles += '</div>';
 
-    body.innerHTML = '<div class="donut-wrap' + (animate ? ' donut-in' : '') + '">' + svg + legend + '</div>';
+    body.innerHTML = '<div class="donut-wrap' + (animate ? ' donut-in' : '') + '">' + svg + tiles + '</div>';
   }
 
   // Arma la serie de datos del gráfico según el modo (semanal/mensual/anual)
@@ -2837,7 +2849,7 @@
     return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
   }
   function chartTema() {
-    var acc = colorCss('--accent', '#4DE0A0'), gas = colorCss('--c5', '#A78BFA');
+    var acc = colorCss('--okt', '#8CE8BC'), gas = colorCss('--bad', '#FF8F7D');
     var T = {
       ing: acc, gas: gas, gasSuave: conAlfa(gas, 0.14), accSuave: conAlfa(acc, 0.45),
       pico: colorCss('--warn', '#FBBF24'), muted: colorCss('--muted', '#8DB3A0'), text: colorCss('--text', '#EAF7F0'),
@@ -4588,6 +4600,7 @@
     document.getElementById('fabMes').onclick = function () { fabAbierto(false); nuevoMes(); };
     document.getElementById('menuBtn').onclick = modalMenu;
     document.getElementById('heroBackup').onclick = modalMenu;
+    document.getElementById('heroScanQR').onclick = abrirEscanerQR;
     document.getElementById('heroAddGasto').onclick = function () { modalGasto(); };
     document.getElementById('heroEyeBtn').onclick = function () {
       saldoOculto = !saldoOculto;

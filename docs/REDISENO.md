@@ -88,3 +88,11 @@ Consola sin errores. Se recorrieron: las 6 páginas, tema (persistencia + `theme
 3. Limpiar el secreto viejo de Google del historial de git (ya está rotado).
 4. Cambiar el hosting.
 5. Aplicar `nube/11-cerrar-tabla-legado.sql` (sigue pendiente).
+
+## Liquid Glass (nov 2026)
+Nueva estética tomada de `Mis Finanzas – Liquid Glass.html` (diseño de referencia: móvil y escritorio, oscuro y claro). Solo cambia distribución y estilo; **las 5 pestañas de abajo y todos los botones son los mismos**.
+- **Fondo**: imagen de burbujas (`movil/fondos/oscuro|claro|oscuro-pc|claro-pc.jpg`) en una capa fija (`body::before`). Los de PC se usan desde 900 px.
+- **Vidrio**: tokens `--g-*` (tarjetas grandes) y `--gp-*` (botones, chips, controles) más `--btn-*` (botón principal verde profundo) y `--on-*` (pastilla blanca/oscura del segmentado y chips activos). `--glass`/`--glass2` siguen siendo colores planos por el `color-mix()` de estilos en línea.
+- **Encabezado**: marca + mes como subtítulo + título (Inicio muestra "Mis Finanzas"); botones de vidrio. **Inicio**: Te queda / Ingresos y Gastos / barra / "Ya usaste el X%" y fila Agregar gasto + escanear QR + respaldar (el QR es nuevo en la fila, hace lo mismo que el del menú "+"); "En qué se va la plata" con donut chico y mosaicos por categoría; el acceso a Análisis pasó a ser el link "Ver análisis".
+- **Navegación**: celular, píldora flotante abajo; PC, píldora de texto centrada arriba (ya no hay barra lateral). El asistente y el "+" quedan flotando arriba de la píldora (orbe de colores y botón verde).
+- Cuando se cambie el CSS: subir `styles.css?v=` en `index.html` y `sw.js`, y `CACHE_VERSION`.
