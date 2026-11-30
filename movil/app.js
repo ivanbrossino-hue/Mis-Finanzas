@@ -32,6 +32,8 @@
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
     chevDown: '<path d="M6 9l6 6 6-6"/>',
+    chevL: '<path d="M15 6l-6 6 6 6"/>',
+    chevR: '<path d="M9 6l6 6-6 6"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     eyeOff: '<path d="M3 3l18 18M10.6 6.1A9.800 9.800 0 0112 6c6.500 0 10 6 10 6a17 17 0 01-3.200 3.900M6.600 7.600C3.700 9.400 2 12 2 12s3.500 6 10 6c1.600 0 3-.3 4.300-.8"/><path d="M9.900 9.900a3 3 0 004.200 4.200"/>',
@@ -1629,6 +1631,7 @@
         if (res.error) return pendientesCache;
         pendientesCache = res.data || [];
         actualizarBadgePendientes(pendientesCache.length);
+        try { renderKpisPC(); } catch (e) { /* la tarjeta es solo de PC */ }
         return pendientesCache;
       });
   }
@@ -2796,9 +2799,11 @@
     var subs = { diario: 'Gasto diario · ' + mesNom, semanal: 'Gasto por semana · ' + mesNom, mensual: 'Ingresos y gastos por mes', anual: 'Ingresos y gastos por año' };
     var es = document.getElementById('evoSubDesk'); if (es) es.textContent = subs[evoModo] || '';
 
-    // Últimos movimientos (4)
-    var movs = todosLosMovimientos().slice(0, 4), hm = '';
-    if (!movs.length) hm = '<p class="empty-hint">Todavía no hay movimientos cargados.</p>';
+    // Movimientos: los 4 últimos o, si elegiste un día en el calendario, los de ese día
+    var todosMovs = todosLosMovimientos();
+    var movs = calSel ? todosMovs.filter(function (r) { return r.mv.fecha === calSel; }).slice(0, 8) : todosMovs.slice(0, 4), hm = '';
+    var tit = document.getElementById('ultMovTitulo'); if (tit) tit.textContent = calSel ? 'Movimientos del ' + fechaCortaApp(calSel) : 'Últimos movimientos';
+    if (!movs.length) hm = '<p class="empty-hint">' + (calSel ? 'Sin movimientos ese día.' : 'Todavía no hay movimientos cargados.') + '</p>';
     movs.forEach(function (r, i) {
       var mv = r.mv, desc = mv.nota || mv.fila || 'Compra';
       hm += (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:10px 0">' + tileCat(mv.categoria) +
@@ -2856,6 +2861,130 @@
       });
     }
     document.getElementById('deudasDeskBody').innerHTML = hd;
+    renderMiniCal();
+    renderKpisPC();
+  }
+
+  // ---- Mini calendario (PC): una semana a la vez; tocar un día filtra los movimientos de ese día ----
+  var calSel = null;     // día elegido (YYYY-MM-DD) o null
+  var calLunes = null;   // lunes de la semana que se muestra
+  function isoDeFecha(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function lunesDe(d) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  function renderMiniCal() {
+    var el = document.getElementById('miniCal'); if (!el) return;
+    if (!calLunes) calLunes = lunesDe(new Date());
+    var porDia = {};
+    todosLosMovimientos().forEach(function (r) { var f = r.mv.fecha; if (!porDia[f]) porDia[f] = { n: 0, t: 0 }; porDia[f].n++; porDia[f].t += Number(r.mv.monto) || 0; });
+    var hoy = isoHoyApp(), nombres = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    var medio = new Date(calLunes.getFullYear(), calLunes.getMonth(), calLunes.getDate() + 3);
+    var celdas = '';
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(calLunes.getFullYear(), calLunes.getMonth(), calLunes.getDate() + i), iso = isoDeFecha(d);
+      celdas += '<button type="button" class="mcal-dia' + (iso === hoy ? ' hoy' : '') + (iso === calSel ? ' sel' : '') + (porDia[iso] ? ' tiene' : '') + '" data-iso="' + iso + '" aria-pressed="' + (iso === calSel) + '">' +
+        '<span class="mcal-dn">' + nombres[i] + '</span><span class="mcal-n">' + d.getDate() + '</span></button>';
+    }
+    var res = calSel && porDia[calSel] ? porDia[calSel].n + (porDia[calSel].n === 1 ? ' movimiento' : ' movimientos') + ' · ' + (saldoOculto ? '$ ••••' : fmt(porDia[calSel].t))
+      : (calSel ? 'Sin movimientos ese día' : 'Tocá un día para ver sus movimientos');
+    el.innerHTML = '<div class="card-head"><div class="h2">' + MESES_NOMBRE[medio.getMonth()] + ' ' + medio.getFullYear() + '</div>' +
+      '<div class="mcal-nav"><button type="button" class="mb" id="calPrev" aria-label="Semana anterior">' + ico('chevL', 18) + '</button>' +
+      '<button type="button" class="mb hoy" id="calHoy">Hoy</button>' +
+      '<button type="button" class="mb" id="calNext" aria-label="Semana siguiente">' + ico('chevR', 18) + '</button></div></div>' +
+      '<div class="mcal-sem">' + celdas + '</div><div class="rs mcal-res">' + res + '</div>';
+  }
+
+  // ---- Métricas nuevas de Inicio (PC) ----
+  // Columnas de puntos: cada columna es una categoría/comercio y tiene tantos puntos como pesa
+  function matrizPuntos(items) {
+    if (!items.length) return '<p class="empty-hint">Todavía no hay datos este mes.</p>';
+    var cols = items.map(function (it) {
+      var n = Math.max(3, Math.round(it.pct / 2.2)), pts = '';
+      for (var i = 0; i < n; i++) pts += '<i></i>';
+      return '<div class="dotcol"><div class="dotpct" style="color:' + it.color + '">' + it.pct + '%</div><div class="dotgrid" style="--dc:' + it.color + '">' + pts + '</div></div>';
+    }).join('');
+    var leyenda = items.map(function (it) { return '<span><i style="background:' + it.color + '"></i>' + escapeHtml(it.nombre) + '</span>'; }).join('');
+    return '<div class="dotm">' + cols + '</div><div class="dot-ley rs">' + leyenda + '</div>';
+  }
+  function renderKpisPC() {
+    if (!document.getElementById('kpiGastoBody')) return;
+    var oc = function (txt) { return saldoOculto ? '$ ••••' : txt; };
+    var sd = serieDiariaDelMes(), ing = totalIngresos(mesActivo);
+    var gasMes = totalGastos(mesActivo) + cuotasPagadas(mesActivo);
+
+    // 1) Gasto del mes: una rayita por día; el día más alto en rojo
+    var maxDia = 0; for (var d = 1; d <= sd.diasEnMes; d++) if (sd.totalesPorDia[d] > maxDia) maxDia = sd.totalesPorDia[d];
+    var ticks = '';
+    for (d = 1; d <= sd.diasEnMes; d++) {
+      var v = sd.totalesPorDia[d], alto = maxDia > 0 ? Math.max(4, Math.round(v / maxDia * 100)) : 4;
+      ticks += '<i' + (v > 0 && d === sd.diaPico ? ' class="pk"' : '') + ' style="height:' + alto + '%;' + (v > 0 ? '' : 'opacity:.25') + '" title="' + escapeAttr(d + ' · ' + fmt(v)) + '"></i>';
+    }
+    var movTotal = sd.totalesPorDia.reduce(function (s, x) { return s + x; }, 0);
+    var picoTxt = maxDia > 0 && movTotal > 0 ? 'Pico el día ' + sd.diaPico + ' · ' + Math.round(maxDia / movTotal * 100) + '% de lo cargado' : 'Todavía no hay gastos con fecha este mes';
+    document.getElementById('kpiGastoBody').innerHTML =
+      '<div class="kpi-big">' + oc(fmt(gasMes)) + '<small>' + (ing > 0 ? 'de ' + oc(fmt(ing)) + ' que ingresó' : 'sin ingresos cargados') + '</small></div>' +
+      '<div class="tick-chart">' + ticks + '</div>' +
+      '<div class="tick-labels"><span>1</span><span>8</span><span>15</span><span>22</span><span>' + sd.diasEnMes + '</span></div><div class="kpi-sub">' + picoTxt + '</div>';
+
+    // 2) Actividad: movimientos por día de la semana
+    var porSemana = [0, 0, 0, 0, 0, 0, 0], diasSem = ['L', 'M', 'X', 'J', 'V', 'S', 'D'], nomSem = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    var pm = mesActivo.split('-');
+    sd.movs.forEach(function (mv) {
+      var dd = parseInt(mv.fecha.split('-')[2], 10);
+      if (dd >= 1 && dd <= sd.diasEnMes) porSemana[(new Date(+pm[0], +pm[1] - 1, dd).getDay() + 6) % 7]++;
+    });
+    var maxS = Math.max.apply(null, porSemana), iMax = porSemana.indexOf(maxS);
+    document.getElementById('kpiActividadBody').innerHTML =
+      '<div class="kpi-big">' + sd.movs.length + '<small>' + (sd.movs.length === 1 ? 'movimiento' : 'movimientos') + '</small></div>' +
+      '<div class="tick-chart wd">' + porSemana.map(function (n, i) {
+        return '<i' + (maxS > 0 && i === iMax ? ' class="pk"' : '') + ' style="height:' + (maxS > 0 ? Math.max(4, Math.round(n / maxS * 100)) : 4) + '%;' + (n ? '' : 'opacity:.25') + '" title="' + nomSem[i] + ': ' + n + '"></i>';
+      }).join('') + '</div>' +
+      '<div class="tick-labels wd">' + diasSem.map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</div>' +
+      '<div class="kpi-sub">' + (maxS > 0 ? 'Más movimiento los ' + nomSem[iMax] + ' (' + maxS + ')' : 'Sin movimientos este mes') + '</div>';
+
+    // 3) Desglose por categoría: columnas de puntos de las 4 que más pesan
+    var porCat = gastosPorCategoria(mesActivo), totCat = 0;
+    var cats = CATEGORIAS.map(function (c) { return { c: c, v: porCat[c.id] || 0 }; }).filter(function (x) { return x.v > 0; }).sort(function (a, b) { return b.v - a.v; });
+    cats.forEach(function (x) { totCat += x.v; });
+    var itemsCat = cats.slice(0, 4).map(function (x) { return { nombre: getCatNombre(x.c.id), pct: Math.round(x.v / totCat * 100), color: x.c.color }; });
+    document.getElementById('kpiCategoriasBody').innerHTML =
+      '<div class="kpi-big kpi-txt">' + (cats.length ? escapeHtml(getCatNombre(cats[0].c.id)) : 'Sin gastos') + '<small>' + (cats.length ? 'es lo que más pesa · ' + cats.length + (cats.length === 1 ? ' categoría' : ' categorías') : '') + '</small></div>' + matrizPuntos(itemsCat);
+
+    // 4) Presupuesto total: regla vertical con una marca en lo gastado
+    var pres = estado.presupuestos || {}, tope = 0, gastado = 0;
+    CATEGORIAS.forEach(function (c) { var t = Number(pres[c.id]) || 0; if (t > 0) { tope += t; gastado += porCat[c.id] || 0; } });
+    if (tope > 0) {
+      var ratio = Math.min(1, gastado / tope), pasado = gastado > tope;
+      document.getElementById('kpiPresupuestoBody').innerHTML =
+        '<div class="kpi-big">' + oc(fmt(tope)) + '<small>en topes este mes</small></div>' +
+        '<div class="ruler-wrap"><div class="ruler"><div class="ruler-m' + (pasado ? ' mal' : '') + '" style="bottom:' + (ratio * 100).toFixed(1) + '%"><span>' + oc(fmt(gastado)) + '</span></div></div>' +
+        '<div class="ruler-ax"><span>' + oc(fmtCorto(tope)) + '</span><span>' + oc(fmtCorto(tope * 0.75)) + '</span><span>' + oc(fmtCorto(tope * 0.5)) + '</span><span>' + oc(fmtCorto(tope * 0.25)) + '</span><span>$0</span></div></div>' +
+        '<div class="kpi-sub">' + (pasado ? 'Te pasaste ' + oc(fmt(gastado - tope)) : 'Disponible ' + oc(fmt(tope - gastado))) + '</div>';
+    } else {
+      document.getElementById('kpiPresupuestoBody').innerHTML = '<p class="empty-hint">Todavía no definiste presupuestos. Elegí un tope por categoría en Análisis.</p>';
+    }
+
+    // 5) Pendientes: pagos del detector por confirmar + cuotas sin pagar este mes
+    var pend = (typeof pendientesCache !== 'undefined' ? pendientesCache : []), cuotas = cuotasPendientesEsteMes();
+    var lp = pend.slice(0, 3).map(function (p) {
+      return '<div class="row" style="padding:6px 0"><div class="grow"><div class="rt">' + escapeHtml(p.comercio || (p.tipo === 'ingreso' ? 'Ingreso' : 'Pago sin nombre')) + '</div><div class="rs">' + fechaCortaApp(String(p.fecha)) + '</div></div><div class="amt">' + (p.tipo === 'ingreso' ? '+ ' : '- ') + oc(fmt(p.monto)) + '</div></div>';
+    }).join('');
+    document.getElementById('kpiPendientesBody').innerHTML =
+      '<div class="kpi-big">' + pend.length + '<small>' + (pend.length === 1 ? 'pago por confirmar' : 'pagos por confirmar') + '</small></div>' + (lp || '<p class="empty-hint">' + (puedeAtajos() ? 'No hay nada pendiente.' : 'Conectá el detector en Ajustes → Atajos del celular.') + '</p>') +
+      '<div class="kpi-sub">' + (cuotas.length ? cuotas.length + (cuotas.length === 1 ? ' cuota de deuda sin pagar' : ' cuotas de deudas sin pagar') + ' este mes' : 'Todas las cuotas de este mes están pagas') + '</div>';
+    var br = document.getElementById('kpiPendRevisar'); if (br) br.style.display = puedeAtajos() ? '' : 'none';
+
+    // 6) Mayores gastos: lo que más se llevó plata este mes (por comercio / nota)
+    var grupos = {}, totG = 0;
+    sd.movs.forEach(function (mv) {
+      var nom = (mv.nota || mv.fila || 'Compra').trim(), k = nom.toLowerCase();
+      if (!grupos[k]) grupos[k] = { nombre: nom, v: 0 };
+      grupos[k].v += Number(mv.monto) || 0; totG += Number(mv.monto) || 0;
+    });
+    var top = Object.keys(grupos).map(function (k) { return grupos[k]; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 4);
+    var colores = ['var(--c1)', 'var(--c4)', 'var(--c6)', 'var(--c7)'];
+    var itemsTop = top.map(function (g, i) { return { nombre: g.nombre, pct: totG > 0 ? Math.round(g.v / totG * 100) : 0, color: colores[i] }; });
+    document.getElementById('kpiTopBody').innerHTML = top.length
+      ? '<div class="kpi-big kpi-txt">' + escapeHtml(top[0].nombre) + '<small>' + oc(fmt(top[0].v)) + ' este mes</small></div>' + matrizPuntos(itemsTop)
+      : '<p class="empty-hint">Todavía no hay gastos con detalle este mes.</p>';
   }
 
   // Arma la serie de datos del gráfico según el modo (semanal/mensual/anual)
@@ -4753,6 +4882,16 @@
     document.getElementById('ultMovVerTodo').onclick = function () { irA('historial'); };
     document.getElementById('deudasDeskVerTodo').onclick = function () { irA('deudas'); };
     document.getElementById('presDeskEditar').onclick = modalElegirPresupuesto;
+    document.getElementById('kpiPendRevisar').onclick = modalPendientes;
+    document.getElementById('miniCal').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'calPrev' || b.id === 'calNext') {
+        if (!calLunes) calLunes = lunesDe(new Date());
+        calLunes = new Date(calLunes.getFullYear(), calLunes.getMonth(), calLunes.getDate() + (b.id === 'calNext' ? 7 : -7));
+      } else if (b.id === 'calHoy') { calLunes = lunesDe(new Date()); calSel = null; }
+      else if (b.getAttribute('data-iso')) { var iso = b.getAttribute('data-iso'); calSel = (calSel === iso) ? null : iso; }
+      renderInicioPC();
+    });
     function preguntarAlAsistente(texto) {
       if (!modoCuenta || !miProyectoId) { toast('Iniciá sesión primero.'); return; }
       abrirChat('chat');

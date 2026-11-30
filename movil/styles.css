@@ -297,6 +297,49 @@ svg { flex-shrink: 0; }
 .ask-in::placeholder { color: var(--muted); }
 .ask-send { width: 44px; height: 44px; padding: 0; border-radius: 22px; flex: none; }
 
+/* Inicio en PC: calendario chico y métricas nuevas */
+.desk-col { display: none; }
+.mcal-nav { display: flex; align-items: center; gap: 2px; }
+.mcal-nav .mb { width: 32px; height: 32px; }
+.mcal-nav .mb.hoy { width: auto; padding: 0 10px; }
+.mcal-sem { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.mcal-dia { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 0 8px; border-radius: 16px; color: var(--text); }
+.mcal-dn { font-size: 11px; font-weight: 600; color: var(--muted); }
+.mcal-n { position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; transition: background .2s, box-shadow .2s; }
+.mcal-dia:hover .mcal-n { background: var(--track); }
+.mcal-dia.hoy .mcal-n { background: var(--bad); color: #fff; box-shadow: 0 6px 16px color-mix(in srgb, var(--bad) 45%, transparent); }
+.mcal-dia.sel .mcal-n { box-shadow: 0 0 0 2px var(--accentt); }
+.mcal-dia.hoy.sel .mcal-n { box-shadow: 0 0 0 2px var(--accentt), 0 6px 16px color-mix(in srgb, var(--bad) 45%, transparent); }
+.mcal-dia.tiene .mcal-n::after { content: ''; position: absolute; bottom: -5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accentt); }
+.mcal-res { text-align: center; margin-top: -4px; }
+.mov-scroll { max-height: 340px; overflow-y: auto; }
+.kpi-big { font-size: clamp(24px, 1.9vw, 32px); font-weight: 800; letter-spacing: -1px; line-height: 1.15; }
+.kpi-big.kpi-txt { font-size: clamp(20px, 1.5vw, 26px); letter-spacing: -0.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-big small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.kpi-sub { font-size: 12px; font-weight: 600; color: var(--muted); }
+.tick-chart { display: flex; align-items: flex-end; gap: 2px; height: 110px; margin-top: 8px; }
+.tick-chart i { flex: 1; min-width: 2px; border-radius: 2px; background: var(--okt); opacity: .9; transform-origin: bottom; animation: tickIn .6s cubic-bezier(.2,.7,.3,1) both; }
+.tick-chart i.pk { background: var(--bad); opacity: 1; }
+.tick-chart.wd { gap: 10px; }
+.tick-chart.wd i { border-radius: 6px 6px 3px 3px; }
+.tick-labels { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--muted); }
+.tick-labels.wd { padding: 0 2px; }
+@keyframes tickIn { from { transform: scaleY(.15); opacity: 0; } to { transform: none; } }
+.dotm { display: flex; align-items: flex-end; justify-content: space-around; gap: 12px; height: 124px; margin-top: 8px; }
+.dotcol { display: flex; flex-direction: column; align-items: center; gap: 6px; justify-content: flex-end; height: 100%; }
+.dotpct { font-size: 12px; font-weight: 800; }
+.dotgrid { display: grid; grid-template-columns: repeat(4, 6px); gap: 3px; align-content: end; }
+.dotgrid i { width: 6px; height: 6px; border-radius: 50%; background: var(--dc); animation: tickIn .5s ease both; }
+.dot-ley { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
+.dot-ley span { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.dot-ley i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ruler-wrap { display: flex; gap: 10px; height: 150px; margin: 8px 0; }
+.ruler { position: relative; flex: 1; background: repeating-linear-gradient(to top, color-mix(in srgb, var(--muted) 45%, transparent) 0 1px, transparent 1px 7px); border-radius: 4px; }
+.ruler-m { position: absolute; left: -6px; right: -6px; height: 3px; border-radius: 2px; background: var(--accentt); transition: bottom .6s cubic-bezier(.2,.7,.3,1); }
+.ruler-m.mal { background: var(--bad); }
+.ruler-m span { position: absolute; left: 8px; bottom: 6px; font-size: 13px; font-weight: 800; white-space: nowrap; }
+.ruler-ax { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 11px; font-weight: 600; color: var(--muted); }
+
 /* ---------- Gastos ---------- */
 .duo { display: flex; gap: 12px; }
 .duo > .card { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 8px; border-radius: 22px; min-width: 0; }
@@ -733,6 +776,11 @@ svg { flex-shrink: 0; }
   .desk-row.r1 { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.65fr) minmax(300px, 1fr); }
   .desk-row.r2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .only-desk, .card.only-desk { display: flex; }
+  .desk-col { display: flex; flex-direction: column; gap: 16px; }
+  .desk-col #ultMovCard { flex: 1 1 auto; }
+  .desk-row.r3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .desk-row.r4 { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  .kpi { gap: 10px; }
   .desk-row.only-desk { display: grid; }
   .only-desk-i { display: inline; }
   #evoToggle, #donutCard, .hero .k-sub { display: none; }
@@ -740,7 +788,8 @@ svg { flex-shrink: 0; }
   .hero { justify-content: space-between; }
   .hero-num { font-size: clamp(36px, 3.7vw, 56px); letter-spacing: -2px; white-space: nowrap; }
   .desk-row .card.pad { padding: 22px 24px; }
-  #evoCard .evo-canvas-wrap { height: clamp(280px, 15vw, 400px); }
+  #evoCard .evo-canvas-wrap { flex: 1 1 auto; height: auto; min-height: clamp(260px, 15vw, 380px); position: relative; }
+  #evoCard .evo-canvas-wrap canvas { position: absolute; inset: 0; }
   .askbar { width: 100%; max-width: clamp(780px, 48vw, 1000px); margin: 6px auto 0; padding: 14px 16px; border-radius: 32px; flex-direction: column; gap: 12px; }
   .askbar .chip { height: 36px; padding: 0 16px; }
   body[data-pagina="resumen"] .fabo { display: none; }
@@ -859,3 +908,10 @@ svg { flex-shrink: 0; }
 .via-tag { display: inline-flex; align-items: center; gap: 4px; }
 .via-tag svg { flex: none; }
 @media (min-width: 900px) { #vistaAjustes > #atajosSect { grid-column: 2; } #vistaAjustes > .ver-note { grid-column: 1 / -1; } }
+
+/* PC angosto: las métricas nuevas pasan a dos columnas */
+@media (min-width: 900px) and (max-width: 1199px) {
+  .desk-row.r3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desk-row.r4 { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .tick-chart i, .dotgrid i, .ruler-m { animation: none !important; transition: none !important; } }

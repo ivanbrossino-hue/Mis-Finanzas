@@ -38,7 +38,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link rel="stylesheet" href="styles.css?v=44">
+<link rel="stylesheet" href="styles.css?v=45">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <style>
   /* Íconos de tema: sol en oscuro, luna en claro (lo que vas a activar al tocar) */
@@ -203,11 +203,44 @@
           <div class="evo-canvas-wrap"><canvas id="evoChart" role="img" aria-label="Evolución de ingresos y gastos"></canvas></div>
         </section>
 
-        <!-- Solo PC: últimos movimientos -->
-        <section class="card pad only-desk" id="ultMovCard" aria-label="Últimos movimientos">
-          <div class="card-head"><div class="h2">Últimos movimientos</div><button class="sect-link" id="ultMovVerTodo" type="button">Ver todo</button></div>
-          <div id="ultMovDesk"></div>
-        </section>
+        <!-- Solo PC: calendario chico (esquina derecha) + movimientos -->
+        <div class="desk-col only-desk">
+          <section class="card pad mcal" id="miniCal" aria-label="Calendario"></section>
+          <section class="card pad" id="ultMovCard" aria-label="Movimientos">
+            <div class="card-head"><div class="h2" id="ultMovTitulo">Últimos movimientos</div><button class="sect-link" id="ultMovVerTodo" type="button">Ver todo</button></div>
+            <div id="ultMovDesk" class="mov-scroll"></div>
+          </section>
+        </div>
+        </div>
+
+        <!-- Solo PC: métricas nuevas (se suman a las de siempre) -->
+        <div class="desk-row r3 only-desk">
+          <section class="card pad kpi" id="kpiGasto" aria-label="Gasto del mes">
+            <div class="card-head"><div class="h2">Gasto del mes</div><div class="legend-inline rs"><span><i style="background:var(--okt)"></i>Gastado</span><span><i style="background:var(--bad)"></i>Día pico</span></div></div>
+            <div id="kpiGastoBody"></div>
+          </section>
+          <section class="card pad kpi" id="kpiActividad" aria-label="Actividad de movimientos">
+            <div class="card-head"><div class="h2">Actividad</div><div class="sub">por día de la semana</div></div>
+            <div id="kpiActividadBody"></div>
+          </section>
+          <section class="card pad kpi" id="kpiCategorias" aria-label="Desglose por categoría">
+            <div class="card-head"><div class="h2">Desglose por categoría</div></div>
+            <div id="kpiCategoriasBody"></div>
+          </section>
+          <section class="card pad kpi" id="kpiPresupuesto" aria-label="Presupuesto total">
+            <div class="card-head"><div class="h2">Presupuesto total</div></div>
+            <div id="kpiPresupuestoBody"></div>
+          </section>
+        </div>
+        <div class="desk-row r4 only-desk">
+          <section class="card pad kpi" id="kpiPendientes" aria-label="Pendientes">
+            <div class="card-head"><div class="h2">Pendientes</div><button class="btng btn-sm" id="kpiPendRevisar" type="button">Revisar</button></div>
+            <div id="kpiPendientesBody"></div>
+          </section>
+          <section class="card pad kpi" id="kpiTop" aria-label="Mayores gastos">
+            <div class="card-head"><div class="h2">Mayores gastos</div><div class="sub">del mes</div></div>
+            <div id="kpiTopBody"></div>
+          </section>
         </div>
 
         <!-- Solo PC: segunda fila -->
@@ -679,7 +712,7 @@
 
 <script src="datos-iniciales.js"></script>
 <script src="sync-merge.js?v=1"></script>
-<script src="app.js?v=49"></script>
+<script src="app.js?v=50"></script>
 <script src="asistente.js?v=7"></script>
 <script>
   if ('serviceWorker' in navigator) {

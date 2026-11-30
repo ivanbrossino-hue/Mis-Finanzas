@@ -22,6 +22,10 @@
 //     mismo esquema de la herramienta `responder`.
 //   - CLAUDE (Anthropic): respaldo. Se usa si no hay GEMINI_API_KEY, si AI_PROVIDER=claude,
 //     o si Gemini falla y hay ANTHROPIC_API_KEY.
+//  ENRUTADO CON RESPALDO: Gemini (varios modelos) -> Claude -> Groq (gratis, solo si hay GROQ_API_KEY).
+//  Si un proveedor falla por cuota, créditos o caída, queda "enfriado" un rato (se salta sin esperar) y
+//  se pasa al siguiente. Si la respuesta llega vacía/bloqueada o se corta antes de empezar, se reintenta
+//  con el resto de la cadena. Secrets extra: GROQ_API_KEY, GROQ_MODEL (por defecto llama-3.3-70b-versatile).
 //  Si Gemini contesta "alta demanda" (503/429) se reintenta y, si sigue, se prueban los modelos de
 //  respaldo (GEMINI_FALLBACK_MODELS, por defecto gemini-3.6-flash,gemini-3.5-flash-lite).
 //  Secrets: GEMINI_API_KEY, GEMINI_MODEL (opcional), GEMINI_THINKING (opcional: low | medium |
@@ -40,6 +44,39 @@ const GEMINI_THINKING = (Deno.env.get("GEMINI_THINKING") ?? "low").trim();
 const AI_PROVIDER = (Deno.env.get("AI_PROVIDER") ?? "").trim().toLowerCase();
 // Gemini es el motor principal si hay clave (salvo que se fuerce Claude con AI_PROVIDER=claude)
 function usaGemini(): boolean { return !!GEMINI_API_KEY && AI_PROVIDER !== "claude"; }
+const GROQ_API_KEY = Deno.env.get("GROQ_API_KEY") ?? "";
+const GROQ_MODEL = Deno.env.get("GROQ_MODEL") || "llama-3.3-70b-versatile";
+
+// ---------- Salud de los proveedores ("enfriamiento") ----------
+// Si un modelo se quedó sin cuota/créditos o está caído, se lo salta un rato en vez de gastar tiempo en
+// cada pedido. Vive en memoria de la instancia (se pierde al reiniciar; no pasa nada: se vuelve a probar).
+const enfriamiento = new Map<string, number>();
+function enFrio(clave: string): boolean {
+  const hasta = enfriamiento.get(clave);
+  if (!hasta) return false;
+  if (Date.now() >= hasta) { enfriamiento.delete(clave); return false; }
+  return true;
+}
+// Cuánto dejar de usar un proveedor según el error (0 = no enfriar: es un error propio o puntual)
+function msEnfriamiento(status: number, detalle: string, retryAfter: string | null): number {
+  const d = detalle.toLowerCase();
+  if (status === 401 || status === 403) return 6 * 3600_000;                       // clave inválida / sin permiso
+  if (status === 402 || (status === 400 && /credit balance|billing|insufficient/.test(d))) return 3600_000; // sin créditos
+  if (status === 429) {
+    if (/per ?day|daily|por d[ií]a/.test(d)) return 3 * 3600_000;                 // cuota diaria agotada
+    const ra = Number(retryAfter);
+    if (Number.isFinite(ra) && ra > 0) return Math.min(ra, 300) * 1000;            // el proveedor dice cuánto esperar
+    return 60_000;                                                                  // límite por minuto
+  }
+  if (status >= 500) return 20_000;                                                 // caído / saturado
+  return 0;
+}
+function enfriar(clave: string, status: number, detalle: string, retryAfter: string | null): void {
+  const ms = msEnfriamiento(status, detalle, retryAfter);
+  if (ms <= 0) return;
+  enfriamiento.set(clave, Date.now() + ms);
+  console.warn(`Proveedor ${clave} en pausa ${Math.round(ms / 1000)} s (HTTP ${status})`);
+}
 // Búsqueda web real para preguntas de promociones/descuentos (Tavily, tiene nivel
 // gratuito). Si no está configurada, el asistente sigue funcionando normal, solo
 // que no puede buscar nada en internet — avisa con honestidad en vez de inventar.
@@ -481,26 +518,38 @@ function cuerpoClaude(system: unknown, messages: MensajeChat[], maxTokens: numbe
 }
 
 // Abre el stream de Claude; si rechaza tool_choice forzado, reintenta una vez en modo automático
-async function abrirStreamClaude(system: unknown, messages: MensajeChat[]): Promise<Response> {
+async function abrirStreamClaude(system: unknown, messages: MensajeChat[]): Promise<Response | null> {
+  if (enFrio("claude")) return null;
   const pedir = () => fetch(ANTHROPIC_URL, {
     method: "POST",
     headers: ANTHROPIC_HEADERS,
     body: JSON.stringify({ ...cuerpoClaude(system, messages, 1600, true), stream: true }),
     signal: AbortSignal.timeout(90_000),
   });
-  let res = await pedir();
-  if (res.status === 400 && !claudeSinToolForzada) {
-    const detalle = await res.clone().text().catch(() => "");
-    if (detalle.includes("tool_choice")) { claudeSinToolForzada = true; res = await pedir(); }
+  try {
+    let res = await pedir();
+    if (res.status === 400 && !claudeSinToolForzada) {
+      const detalle = await res.clone().text().catch(() => "");
+      if (detalle.includes("tool_choice")) { claudeSinToolForzada = true; res = await pedir(); }
+    }
+    if (!res.ok) {
+      const detalle = (await res.clone().text().catch(() => "")).slice(0, 500);
+      console.error("Anthropic stream error:", res.status, detalle);
+      enfriar("claude", res.status, detalle, res.headers.get("retry-after"));
+    }
+    return res;
+  } catch (e) {
+    console.error("Anthropic stream fetch error:", e);
+    enfriar("claude", 503, "", null);
+    return null;
   }
-  return res;
 }
 
 // Llama a Claude y devuelve el texto crudo de la respuesta (string). null si falló
 // la llamada (red, timeout, 4xx/5xx) — el llamador decide el fallback. (Lo usa la 2ª pasada de la búsqueda web.)
 async function llamarClaude(system: string, mensajes: MensajeChat[], maxTokens = 1024): Promise<string | null> {
   const messages = normalizarMensajes(mensajes);
-  if (!messages.length) return null;
+  if (!messages.length || enFrio("claude")) return null;
   try {
     const res = await fetch(ANTHROPIC_URL, {
       method: "POST",
@@ -511,6 +560,7 @@ async function llamarClaude(system: string, mensajes: MensajeChat[], maxTokens =
     if (!res.ok) {
       const detalle = await res.text().catch(() => "");
       console.error("Anthropic API error:", res.status, detalle);
+      enfriar("claude", res.status, detalle, res.headers.get("retry-after"));
       return null;
     }
     const data = await res.json();
@@ -519,6 +569,7 @@ async function llamarClaude(system: string, mensajes: MensajeChat[], maxTokens =
     return bloques.filter((b) => b?.type === "text").map((b) => String(b.text || "")).join("");
   } catch (e) {
     console.error("Anthropic fetch error:", e);
+    enfriar("claude", 503, "", null);
     return null;
   }
 }
@@ -544,7 +595,7 @@ function desdeTexto(texto: string): any | null {
 // Llamada SIN stream con la herramienta: devuelve el objeto que armó el modelo (o null si falló)
 async function llamarClaudeHerramienta(system: unknown, mensajes: MensajeChat[], maxTokens = 1600): Promise<any | null> {
   const messages = normalizarMensajes(mensajes);
-  if (!messages.length) return null;
+  if (!messages.length || enFrio("claude")) return null;
   try {
     const res = await fetch(ANTHROPIC_URL, {
       method: "POST",
@@ -559,6 +610,7 @@ async function llamarClaudeHerramienta(system: unknown, mensajes: MensajeChat[],
         claudeSinToolForzada = true;
         return await llamarClaudeHerramienta(system, mensajes, maxTokens);
       }
+      enfriar("claude", res.status, detalle, res.headers.get("retry-after"));
       return null;
     }
     const data = await res.json();
@@ -627,6 +679,8 @@ const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Devuelve la respuesta OK o null si ningún modelo pudo.
 async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, timeoutMs: number): Promise<Response | null> {
   for (const modelo of modelosGemini()) {
+    const clave = "gemini:" + modelo;
+    if (enFrio(clave)) continue; // sin cuota o caído hace un rato: no se pierde tiempo probándolo
     let cuerpoActual = cuerpo;
     for (let intento = 0; intento < 3; intento++) {
       try {
@@ -638,6 +692,7 @@ async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, time
         });
         if (res.ok) {
           if (modelo !== GEMINI_MODEL) console.warn("Gemini: respondió el modelo de respaldo", modelo);
+          else console.log("IA: gemini", modelo);
           return res;
         }
         const detalle = (await res.text().catch(() => "")).slice(0, 500);
@@ -648,10 +703,13 @@ async function pedirGemini(accion: string, cuerpo: Record<string, unknown>, time
           cuerpoActual = { ...cuerpoActual, generationConfig: resto };
           continue;
         }
-        if ([429, 500, 502, 503, 504].includes(res.status) && intento < 1) { await dormir(700); continue; }
-        break; // 401/403/404, o seguía saturado: se prueba el próximo modelo
+        const diaria = res.status === 429 && /per ?day|daily/i.test(detalle); // cuota del día: reintentar no sirve
+        if ([429, 500, 502, 503, 504].includes(res.status) && intento < 1 && !diaria) { await dormir(700); continue; }
+        enfriar(clave, res.status, detalle, res.headers.get("retry-after"));
+        break; // 401/403/404, cuota agotada o seguía saturado: se prueba el próximo modelo
       } catch (e) {
         console.error("Gemini fetch error:", modelo, e);
+        enfriar(clave, 503, "", null);
         break;
       }
     }
@@ -676,26 +734,75 @@ async function llamarGemini(system: unknown, mensajes: MensajeChat[], maxTokens:
   }
 }
 
-// Segunda pasada de la búsqueda web: texto de respuesta con el motor activo (Gemini y, si falla, Claude)
+// ---------- Groq (último respaldo gratuito; API compatible con OpenAI) ----------
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+function cuerpoGroq(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean): Record<string, unknown> {
+  return {
+    model: GROQ_MODEL, max_tokens: maxTokens, temperature: 0.4, stream,
+    response_format: { type: "json_object" },
+    messages: [{ role: "system", content: instruccionGemini(system, conEsquema) }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
+  };
+}
+async function pedirGroq(system: unknown, messages: MensajeChat[], maxTokens: number, conEsquema: boolean, stream: boolean, timeoutMs: number): Promise<Response | null> {
+  if (!GROQ_API_KEY || enFrio("groq")) return null;
+  try {
+    const res = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${GROQ_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify(cuerpoGroq(system, messages, maxTokens, conEsquema, stream)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.ok) { console.log("IA: groq", GROQ_MODEL); return res; }
+    const detalle = (await res.text().catch(() => "")).slice(0, 500);
+    console.error("Groq API error:", res.status, detalle);
+    enfriar("groq", res.status, detalle, res.headers.get("retry-after"));
+    return null;
+  } catch (e) {
+    console.error("Groq fetch error:", e);
+    enfriar("groq", 503, "", null);
+    return null;
+  }
+}
+async function llamarGroq(system: unknown, mensajes: MensajeChat[], maxTokens: number, conEsquema: boolean, timeoutMs: number): Promise<string | null> {
+  const messages = normalizarMensajes(mensajes);
+  if (!messages.length) return null;
+  const res = await pedirGroq(system, messages, maxTokens, conEsquema, false, timeoutMs);
+  if (!res) return null;
+  try { const data = await res.json(); return String(data?.choices?.[0]?.message?.content ?? ""); } catch { return null; }
+}
+
+// Segunda pasada de la búsqueda web: texto de respuesta probando la cadena Gemini -> Claude -> Groq
 async function llamarTexto(system: string, mensajes: MensajeChat[], maxTokens = 1024): Promise<string | null> {
   if (usaGemini()) {
     const t = await llamarGemini(system, mensajes, maxTokens, false, 45_000);
-    if (t !== null && t.trim()) return t;
-    if (!ANTHROPIC_API_KEY) return t;
+    if (t && t.trim()) return t;
   }
-  return await llamarClaude(system, mensajes, maxTokens);
+  if (ANTHROPIC_API_KEY) {
+    const t = await llamarClaude(system, mensajes, maxTokens);
+    if (t && t.trim()) return t;
+  }
+  return await llamarGroq(system, mensajes, maxTokens, false, 45_000);
 }
 
-// Primera pasada sin stream: el objeto estructurado con el motor activo (Gemini y, si falla, Claude)
-async function llamarModelo(system: unknown, mensajes: MensajeChat[]): Promise<any | null> {
-  if (usaGemini()) {
+// Primera pasada sin stream: el objeto estructurado probando la cadena Gemini -> Claude -> Groq.
+// "omitir" salta un proveedor (cuando ya se intentó por streaming y no respondió nada útil).
+async function llamarModelo(system: unknown, mensajes: MensajeChat[], omitir = ""): Promise<any | null> {
+  if (usaGemini() && omitir !== "gemini") {
     const t = await llamarGemini(system, mensajes, 1600, true, 60_000);
     const parsed = t ? desdeTexto(t) : null;
     if (parsed) return parsed;
-    if (!ANTHROPIC_API_KEY) return null;
-    console.warn("Gemini no respondió: se usa Claude de respaldo");
+    console.warn("Gemini no respondió: se prueba el respaldo");
   }
-  return await llamarClaudeHerramienta(system, mensajes);
+  if (ANTHROPIC_API_KEY && omitir !== "claude") {
+    const parsed = await llamarClaudeHerramienta(system, mensajes);
+    if (parsed) return parsed;
+  }
+  if (GROQ_API_KEY && omitir !== "groq") {
+    const t = await llamarGroq(system, mensajes, 1600, true, 45_000);
+    const parsed = t ? desdeTexto(t) : null;
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
 // Con lo que devolvió el modelo arma la respuesta final para la app: valida cada cambio, hace la
@@ -819,17 +926,23 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
       const enviar = (o: unknown) => { try { controller.enqueue(lineaNdjson(o)); } catch { /* el cliente cortó */ } };
       try {
         if (!messages.length) { enviar({ t: "error", error: "falta mensaje" }); controller.close(); return; }
-        // Motor: Gemini si está disponible; si no responde, Claude (cuando hay clave)
-        let proveedor: "gemini" | "claude" = "claude";
+        // Motor: Gemini; si no responde, Claude; si tampoco, Groq (cada uno solo con clave y si no está "en pausa")
+        let proveedor: "gemini" | "claude" | "groq" = "gemini";
         let res: Response | null = null;
         if (usaGemini()) {
           const r = await pedirGemini("streamGenerateContent?alt=sse", cuerpoGemini(system, messages, 1600, true), 90_000);
           if (r && r.body) { res = r; proveedor = "gemini"; }
         }
-        if (!res && ANTHROPIC_API_KEY) res = await abrirStreamClaude(system, messages);
-        if (!res || !res.ok || !res.body) {
-          const detalle = res ? await res.text().catch(() => "") : "";
-          console.error("stream error:", res?.status, detalle);
+        if (!res && ANTHROPIC_API_KEY) {
+          const r = await abrirStreamClaude(system, messages);
+          if (r && r.ok && r.body) { res = r; proveedor = "claude"; }
+        }
+        if (!res) {
+          const r = await pedirGroq(system, messages, 1600, true, true, 60_000);
+          if (r && r.body) { res = r; proveedor = "groq"; }
+        }
+        if (!res || !res.body) {
+          console.error("stream: ningún proveedor respondió");
           enviar({ t: "error", error: "el asistente no pudo responder ahora" });
           controller.close();
           return;
@@ -854,7 +967,8 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
           if (final && corta) { enviar({ t: "frase", texto: corta }); corta = ""; }
         };
 
-        while (true) {
+        let falloTemprano = false; // el stream falló antes de mandar nada útil: se reintenta con el resto de la cadena
+        externo: while (true) {
           const { done, value } = await lector.read();
           if (done) break;
           buf += decodificador.decode(value, { stream: true }).replace(/\r\n/g, "\n");
@@ -866,10 +980,15 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
             if (!linea) continue;
             let ev: any;
             try { ev = JSON.parse(linea.slice(5).trim()); } catch { continue; }
-            if (ev.type === "error" || ev.error) { console.error("stream event error:", ev); enviar({ t: "error", error: "el asistente no pudo responder ahora" }); controller.close(); return; }
-            // Trozo de JSON que llegó: en Claude viene como input_json_delta; en Gemini es el texto del trozo
+            if (ev.type === "error" || ev.error) {
+              console.error("stream event error:", proveedor, ev);
+              if (emitidoChars === 0 && !jsonBuf && !textoSuelto) { falloTemprano = true; break externo; }
+              enviar({ t: "error", error: "el asistente no pudo responder ahora" }); controller.close(); return;
+            }
+            // Trozo de JSON que llegó: Claude lo manda como input_json_delta; Gemini y Groq, como texto del trozo
             let trozoJson = "";
             if (proveedor === "gemini") trozoJson = textoDeGemini(ev);
+            else if (proveedor === "groq") trozoJson = String(ev?.choices?.[0]?.delta?.content ?? "");
             else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") trozoJson = String(ev.delta.partial_json || "");
             else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") textoSuelto += String(ev.delta.text || "");
             if (trozoJson) {
@@ -906,6 +1025,16 @@ function responderEnStream(system: unknown, mensajes: MensajeChat[], mensaje: st
           pendiente = r.resto;
           emitir(r.frases, true);
         }
+        // Respuesta vacía, bloqueada o cortada antes de empezar: se prueba el resto de la cadena sin stream
+        if (!parsed && emitidoChars === 0) {
+          if (falloTemprano) console.warn("stream: falló antes de empezar, se prueba el respaldo");
+          const alt = await llamarModelo(system, messages, proveedor);
+          if (alt && typeof alt.respuesta === "string" && alt.respuesta.trim()) {
+            parsed = alt;
+            enviar({ t: "d", s: alt.respuesta });
+            emitir(cortarFrases(alt.respuesta, true).frases, true);
+          }
+        }
         const data = await armarRespuesta(parsed, mensaje);
         enviar({ t: "fin", data });
         controller.close();
@@ -935,7 +1064,7 @@ Deno.serve(async (req) => {
     });
     if (!userRes.ok) return json({ error: "sesión inválida" }, 401);
 
-    if (!GEMINI_API_KEY && !ANTHROPIC_API_KEY) return json({ error: "el asistente no está configurado (falta GEMINI_API_KEY)" }, 500);
+    if (!GEMINI_API_KEY && !ANTHROPIC_API_KEY && !GROQ_API_KEY) return json({ error: "el asistente no está configurado (falta GEMINI_API_KEY)" }, 500);
 
     const body = await req.json().catch(() => ({}));
     const mensaje = String(body.mensaje || "").trim();
