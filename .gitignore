@@ -5,3 +5,7 @@
 .DS_Store
 Thumbs.db
 
+
+# Firebase del APK: se copia a mano en tu PC (el repo es público)
+Android/app/google-services.json
+android/app/google-services.json
