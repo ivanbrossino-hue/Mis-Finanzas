@@ -6,15 +6,22 @@
 // IMPORTANTE: subí CACHE_VERSION cada vez que cambies este archivo o la lista de
 // ASSETS — si no, los navegadores que ya instalaron la PWA pueden seguir viendo
 // una versión vieja del cascarón por un rato.
-const CACHE_VERSION = 'v74';
+const CACHE_VERSION = 'v75';
 const CACHE_NAME = 'mis-finanzas-' + CACHE_VERSION;
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=46',
   './sync-merge.js?v=1',
-  './app.js?v=51',
-  './asistente.js?v=7',
+  './app.js?v=52',
+  './asistente.js?v=8',
+  './asistente.css?v=1',
+  './asistente-md.js?v=1',
+  './asistente-audio.js?v=1',
+  './asistente-avatar.js?v=1',
+  './asistente-datos.js?v=1',
+  './asistente-adjuntos.js?v=1',
+  './asistente-chat.js?v=1',
   './datos-iniciales.js',
   './manifest.json',
   './logo.png',

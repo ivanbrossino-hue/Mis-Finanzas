@@ -367,50 +367,63 @@
     }
   }
 
-  // ---------- Asistente de chat (IA) ----------
-  // Cada conversación es una "sesión" independiente (estado.chats[]), como en
-  // ChatGPT/Claude/Gemini: abrir el chat siempre arranca una nueva, y desde el
-  // ícono de historial se puede retomar cualquiera de las anteriores.
-  var CHAT_SESIONES_MAX = 30;      // cuántas conversaciones se guardan en la nube
+  // ---------- Asistente de chat (IA): motor ----------
+  // Este bloque guarda la conversación activa, habla con la Edge Function `chat-ia` y aplica los cambios que el
+  // usuario pidió. TODA la interfaz vive afuera: asistente-chat.js (chat), asistente.js (voz) y se conectan por
+  // window.MisFinanzas (abajo del todo). Las conversaciones se guardan por usuario en Supabase (MFDatos) y, si esas
+  // tablas todavía no existen, en estado.chats como siempre (la app no se rompe).
+  var CHAT_SESIONES_MAX = 30;      // (solo modo anterior) cuántas conversaciones se guardan en proyectos.data
   var CHAT_MSGS_POR_SESION_MAX = 150;
-  var chatHistorial = [];       // mensajes de la sesión ACTIVA: { rol: 'user' | 'assistant', texto, textoIA? }
-  var chatSesionId = null;      // id de estado.chats[] de la sesión activa (null = todavía no se guardó ninguna)
+  var chatHistorial = [];       // mensajes de la sesión ACTIVA: { id, rol, texto, textoIA?, origen?, adjuntos?, visual?, guardado? }
+  var chatSesionId = null;      // id de la conversación activa (null = todavía no se guardó nada)
+  var chatSesionCreada = false; // la fila de la conversación ya existe en Supabase
+  var chatTitulo = '';          // título elegido (renombrado o cargado); vacío = se arma con el primer mensaje
   var chatEnviando = false;
+  var chatTurno = null;         // pedido en curso (para poder detenerlo)
   var chatYaRegistrados = [];   // "categoria|monto|nota" ya registrado EN ESTA sesión (evita duplicar)
+  var chatPersistCola = Promise.resolve();
+  var chatNubeMigrada = false;
+  // "Respuestas habladas": SOLO afecta al modo conversación por voz. En el chat de texto NUNCA suena nada solo.
   var chatVozActivada = localStorage.getItem('misFinanzas_chatVoz') !== '0'; // preferencia de este dispositivo, no se sincroniza
-  var chatReconocimiento = null; // instancia de SpeechRecognition (se crea la primera vez que se usa)
-  var chatEscuchando = false;
 
-  // Lee en voz alta la respuesta del asistente (gratis, nativo del navegador,
-  // funciona en Android e iPhone). Si el usuario apagó el sonido, no hace nada.
-  // alTerminar (opcional): se llama cuando termina de hablar (o de una) — lo
-  // usa el Modo Voz para retomar la escucha apenas termina de responder.
-  // asistente.js puede registrar su propio reproductor (voz elegida, cola de
-  // frases); si no hay, se usa la voz del navegador como siempre.
-  var chatVozExterna = null; // { hablar(texto, alTerminar), cancelar() }
+  // Preferencias del asistente (de este dispositivo)
+  var ASIS_PREFS_KEY = 'misFinanzas_asisPrefs';
+  var asisPrefs = (function () {
+    var p = { longitud: 'equilibrada', tarjetas: true, velocidad: 1, interrumpir: true };
+    try { var g = JSON.parse(localStorage.getItem(ASIS_PREFS_KEY) || 'null'); if (g) Object.keys(p).forEach(function (k) { if (g[k] !== undefined) p[k] = g[k]; }); } catch (e) {}
+    return p;
+  })();
+  function setAsisPrefs(parcial) {
+    Object.keys(parcial || {}).forEach(function (k) { if (k in asisPrefs) asisPrefs[k] = parcial[k]; });
+    try { localStorage.setItem(ASIS_PREFS_KEY, JSON.stringify(asisPrefs)); } catch (e) {}
+    emitirChat('prefs', asisPrefs);
+  }
+
+  // Avisos del motor a la interfaz: 'mensajes' (cambió la conversación), 'parcial' (texto de la IA llegando),
+  // 'enviando' (true/false), 'sesion' (otra conversación), 'historial' (cambió la lista)
+  var chatOyentes = {};
+  function suscribirChat(ev, fn) { (chatOyentes[ev] = chatOyentes[ev] || []).push(fn); }
+  function emitirChat(ev, dato) { (chatOyentes[ev] || []).forEach(function (f) { try { f(dato); } catch (e) { console.error('asistente:', ev, e); } }); }
+
+  // Voz del asistente (la registra asistente.js): { hablar(texto, alTerminar), iniciar(), cancelar() }
+  var chatVozExterna = null;
+  // Solo se llama desde el modo voz o desde el botón "Escuchar" de una respuesta (siempre por un toque del usuario)
   function chatHablar(texto, alTerminar) {
-    if (!chatVozActivada || !texto) { if (alTerminar) alTerminar(); return; }
+    if (!texto) { if (alTerminar) alTerminar(); return; }
     if (chatVozExterna) { chatVozExterna.hablar(texto, alTerminar); return; }
     if (!window.speechSynthesis) { if (alTerminar) alTerminar(); return; }
-    window.speechSynthesis.cancel(); // no superponer con una lectura anterior
+    window.speechSynthesis.cancel();
     var u = new SpeechSynthesisUtterance(texto);
     u.lang = 'es-AR';
     if (alTerminar) { u.onend = alTerminar; u.onerror = alTerminar; }
     window.speechSynthesis.speak(u);
   }
 
-  // "Leer respuestas en voz alta": un solo estado, varios controles (chat, pantalla
-  // de voz y Ajustes) que se mantienen sincronizados.
+  // "Respuestas habladas en modo voz": un solo estado, varios controles (Ajustes y hoja del asistente)
   function chatVozActualizarUI() {
-    ['chatVozToggle', 'vozLeerBtn'].forEach(function (id) {
-      var b = document.getElementById(id);
-      if (!b) return;
-      b.classList.toggle('muted', !chatVozActivada);
-      b.innerHTML = ico(chatVozActivada ? 'volume' : 'volumeOff', 22, 1.9);
-      b.setAttribute('aria-pressed', chatVozActivada ? 'true' : 'false');
-    });
     var sw = document.getElementById('ajLeerSw');
     if (sw) { sw.classList.toggle('on', chatVozActivada); sw.setAttribute('aria-checked', chatVozActivada ? 'true' : 'false'); }
+    emitirChat('prefs', asisPrefs);
   }
   function chatSetVoz(v) {
     chatVozActivada = !!v;
@@ -457,55 +470,33 @@
 
   // Dictado por voz (gratis, nativo) — no existe en Safari/iOS, ahí se oculta el botón.
   function chatMicDisponible() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
-  function chatToggleMic() {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return;
-    var btn = document.getElementById('chatMicBtn');
-    if (chatEscuchando) { if (chatReconocimiento) chatReconocimiento.stop(); return; }
-    if (!chatReconocimiento) {
-      chatReconocimiento = new SR();
-      chatReconocimiento.lang = 'es-AR';
-      chatReconocimiento.interimResults = true;
-      chatReconocimiento.continuous = false;
-      chatReconocimiento.onresult = function (e) {
-        var texto = '';
-        for (var i = 0; i < e.results.length; i++) texto += e.results[i][0].transcript;
-        var inp = document.getElementById('chatInput');
-        if (inp) inp.value = texto;
-      };
-      chatReconocimiento.onend = function () {
-        chatEscuchando = false;
-        if (btn) btn.classList.remove('listening');
-      };
-      chatReconocimiento.onerror = function () {
-        chatEscuchando = false;
-        if (btn) btn.classList.remove('listening');
-      };
-    }
-    chatEscuchando = true;
-    if (btn) btn.classList.add('listening');
-    chatReconocimiento.start();
-  }
 
-  // Guarda el historial (recortado) en el proyecto compartido, para poder
-  // revisarlo después desde cualquier dispositivo — igual que el resto de los datos.
   function chatTituloDesde(mensajes) {
     var primero = mensajes.filter(function (m) { return m.rol === 'user'; })[0];
     var t = primero ? primero.texto : 'Conversación';
     return t.length > 42 ? t.slice(0, 42) + '…' : t;
   }
+  function chatTituloActual() { return chatTitulo || (chatHistorial.length ? chatTituloDesde(chatHistorial) : ''); }
+  function nuevoId() { return (window.MFDatos && MFDatos.uuid) ? MFDatos.uuid() : uid(); }
+  function chatMetaGuardable(m) {
+    return { id: m.id, rol: m.rol, texto: m.texto, textoIA: m.textoIA || null, origen: m.origen || 'texto', adjuntos: m.adjuntos || null, visual: m.visual || null };
+  }
 
-  // Guarda/actualiza la sesión ACTIVA dentro de estado.chats[], recortando
-  // mensajes viejos y limitando cuántas conversaciones se acumulan.
+  // ¿Se guarda en Supabase (por usuario) o en estado.chats (modo anterior, compartido con el proyecto)?
+  function chatNubeActiva() { return !!(window.MFDatos && MFDatos.activo()); }
+  var chatAvisoGuardadoDado = false;
+
+  // Guarda lo nuevo de la conversación ACTIVA. En Supabase solo se inserta lo que falta (nunca se reescribe todo).
   function chatPersistirLog() {
+    if (chatNubeActiva()) { chatPersistirNube(); return; }
     if (!chatSesionId) chatSesionId = uid();
     if (!estado.chats) estado.chats = [];
     var sesion = {
       id: chatSesionId,
-      titulo: chatTituloDesde(chatHistorial),
+      titulo: chatTituloActual(),
       actualizado: Date.now(),
       mensajes: chatHistorial.slice(-CHAT_MSGS_POR_SESION_MAX).map(function (m) {
-        return { rol: m.rol, texto: m.texto, textoIA: m.textoIA || null };
+        return { rol: m.rol, texto: m.texto, textoIA: m.textoIA || null, origen: m.origen || undefined, visual: m.visual || undefined };
       }),
     };
     var idx = -1;
@@ -515,70 +506,102 @@
     if (estado.chats.length > CHAT_SESIONES_MAX) estado.chats.length = CHAT_SESIONES_MAX;
     guardar();
   }
-
-  function chatFechaCorta(ts) {
-    if (!ts) return '';
-    var d = new Date(ts);
-    return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  function chatPersistirNube() {
+    if (!chatHistorial.length) return;
+    var idSesion = chatSesionId || (chatSesionId = MFDatos.uuid());
+    var historial = chatHistorial;
+    chatPersistCola = chatPersistCola.then(function () {
+      if (chatSesionId !== idSesion) return;                       // mientras tanto se cambió de conversación
+      var paso = chatSesionCreada ? Promise.resolve() : MFDatos.crear(idSesion, chatTituloActual()).then(function () { chatSesionCreada = true; emitirChat('historial'); });
+      return paso.then(function () {
+        var nuevos = historial.filter(function (m) { return !m.guardado; });
+        if (!nuevos.length) return;
+        return MFDatos.agregar(idSesion, nuevos.map(chatMetaGuardable)).then(function () {
+          nuevos.forEach(function (m) { m.guardado = true; });
+          return MFDatos.tocar(idSesion);
+        });
+      });
+    }).catch(function (e) {
+      console.error('No se pudo guardar la conversación:', e);
+      if (!chatAvisoGuardadoDado) { chatAvisoGuardadoDado = true; toast('No pude guardar la conversación en la nube. Sigue en este dispositivo.'); }
+    });
   }
 
-  // Arranca una conversación nueva y vacía (lo que pasa siempre que abrís el
-  // chat desde la burbuja, y también al tocar "+ Nueva conversación").
+  // Arranca las tablas por usuario (si el SQL ya se ejecutó) y copia una sola vez las conversaciones viejas
+  function chatAsegurarNube() {
+    if (!window.MFDatos || !sbClient || !miUsuario) return Promise.resolve(false);
+    return MFDatos.iniciar(sbClient, miUsuario.id).then(function (activa) {
+      if (!activa || chatNubeMigrada) return activa;
+      chatNubeMigrada = true;
+      return MFDatos.migrar(estado.chats).then(function (n) { if (n) emitirChat('historial'); return true; }, function (e) { console.error('migrar conversaciones', e); return true; });
+    });
+  }
+
+  // Lista de conversaciones del usuario: [{ id, titulo, actualizado }]
+  function chatListarSesiones() {
+    if (chatNubeActiva()) return MFDatos.listar();
+    return Promise.resolve((estado.chats || []).map(function (c) { return { id: c.id, titulo: c.titulo || 'Conversación', actualizado: c.actualizado || 0 }; })
+      .sort(function (a, b) { return b.actualizado - a.actualizado; }));
+  }
+
+  // Cada vez que se abre el asistente (o con "Nueva conversación") arranca una conversación vacía;
+  // las anteriores se retoman desde el historial.
   function chatIniciarNueva() {
+    if (chatEnviando) chatDetener();
     chatHistorial = [];
-    chatSesionId = null;
+    chatSesionId = null; chatSesionCreada = false; chatTitulo = '';
     chatYaRegistrados = [];
-    var panel = document.getElementById('chatPanel');
-    if (panel) panel.classList.remove('modo-historial');
-    renderChatMensajes();
+    emitirChat('sesion'); emitirChat('mensajes');
   }
 
-  // Retoma una conversación guardada en estado.chats[] y la deja como activa.
-  function chatCargarSesion(id) {
+  // Retoma una conversación guardada y la deja como activa (devuelve una promesa)
+  function chatCargarSesion(id, titulo) {
+    if (chatEnviando) chatDetener();
+    if (chatNubeActiva()) {
+      return MFDatos.mensajes(id).then(function (msgs) {
+        chatHistorial = msgs; chatSesionId = id; chatSesionCreada = true; chatTitulo = titulo || ''; chatYaRegistrados = [];
+        emitirChat('sesion'); emitirChat('mensajes');
+        return true;
+      });
+    }
     var sesion = null;
     for (var i = 0; i < (estado.chats || []).length; i++) { if (estado.chats[i].id === id) { sesion = estado.chats[i]; break; } }
-    if (!sesion) return;
+    if (!sesion) return Promise.resolve(false);
     chatHistorial = (sesion.mensajes || []).map(function (m) {
-      return { rol: m.rol, texto: m.texto, textoIA: m.textoIA || undefined };
+      return { id: nuevoId(), rol: m.rol, texto: m.texto, textoIA: m.textoIA || undefined, origen: m.origen || undefined, visual: m.visual || undefined, guardado: true };
     });
-    chatSesionId = sesion.id;
-    chatYaRegistrados = [];
-    var panel = document.getElementById('chatPanel');
-    if (panel) panel.classList.remove('modo-historial');
-    renderChatMensajes();
+    chatSesionId = sesion.id; chatSesionCreada = false; chatTitulo = sesion.titulo || ''; chatYaRegistrados = [];
+    emitirChat('sesion'); emitirChat('mensajes');
+    return Promise.resolve(true);
   }
 
-  function renderChatHistorialLista() {
-    var cont = document.getElementById('chatHistorialLista');
-    if (!cont) return;
-    var chats = (estado.chats || []).slice().sort(function (a, b) { return (b.actualizado || 0) - (a.actualizado || 0); });
-    var html = '<button class="chat-hist-nuevo" id="chatHistNuevoBtn">+ Nueva conversación</button>';
-    if (!chats.length) {
-      html += '<div class="chat-hist-vacio">Todavía no tenés conversaciones guardadas.</div>';
-    } else {
-      html += chats.map(function (s) {
-        return '<button class="chat-hist-item" data-id="' + escapeAttr(s.id) + '">' +
-          '<span class="chat-hist-titulo">' + escapeHtml(s.titulo || 'Conversación') + '</span>' +
-          '<span class="chat-hist-fecha">' + chatFechaCorta(s.actualizado) + '</span></button>';
-      }).join('');
-    }
-    cont.innerHTML = html;
-    var nuevoBtn = document.getElementById('chatHistNuevoBtn');
-    if (nuevoBtn) nuevoBtn.onclick = chatIniciarNueva;
-    Array.prototype.slice.call(cont.querySelectorAll('.chat-hist-item')).forEach(function (btn) {
-      btn.onclick = function () { chatCargarSesion(btn.getAttribute('data-id')); };
-    });
+  function chatRenombrarSesion(id, titulo) {
+    titulo = String(titulo || '').trim().slice(0, 120);
+    if (!titulo) return Promise.resolve(false);
+    if (id === chatSesionId) { chatTitulo = titulo; emitirChat('sesion'); }
+    if (chatNubeActiva()) return MFDatos.renombrar(id, titulo).then(function () { emitirChat('historial'); return true; });
+    (estado.chats || []).forEach(function (c) { if (c.id === id) c.titulo = titulo; });
+    guardar(); emitirChat('historial');
+    return Promise.resolve(true);
   }
-
-  function chatToggleHistorialVista() {
-    var panel = document.getElementById('chatPanel');
-    if (!panel) return;
-    var enHistorial = panel.classList.toggle('modo-historial');
-    if (enHistorial) renderChatHistorialLista();
+  function chatEliminarSesion(id) {
+    var activa = id === chatSesionId;
+    function despues() { if (activa) chatIniciarNueva(); emitirChat('historial'); return true; }
+    if (chatNubeActiva()) return MFDatos.eliminar(id).then(despues);
+    estado.chats = (estado.chats || []).filter(function (c) { return c.id !== id; });
+    guardar();
+    return Promise.resolve(despues());
   }
-  function chatCerrarHistorialVista() {
-    var panel = document.getElementById('chatPanel');
-    if (panel) panel.classList.remove('modo-historial');
+  function chatEliminarTodo() {
+    function despues() { chatIniciarNueva(); emitirChat('historial'); return true; }
+    if (chatNubeActiva()) return MFDatos.eliminarTodo().then(despues);
+    estado.chats = []; guardar();
+    return Promise.resolve(despues());
+  }
+  // Todas las conversaciones del usuario, para descargarlas
+  function chatExportar() {
+    if (chatNubeActiva()) return MFDatos.exportar();
+    return Promise.resolve((estado.chats || []).map(function (c) { return { titulo: c.titulo, actualizado: c.actualizado, mensajes: c.mensajes }; }));
   }
 
   // Análisis ya calculado para el asistente (así no hace cuentas y no se equivoca): proyección a fin de mes,
@@ -970,31 +993,6 @@
     return lineas;
   }
 
-  function chatScrollAbajo() {
-    var box = document.getElementById('chatMensajes');
-    if (box) box.scrollTop = box.scrollHeight;
-  }
-
-  // Convierte URLs sueltas del texto (ej. las "Fuentes:" que agrega el asistente
-  // al buscar en la web) en links tocables, sin abrir hueco a XSS: recorta las
-  // URLs ANTES de escapar el resto del texto, así lo que va dentro de href/texto
-  // siempre pasa por escapeHtml/escapeAttr.
-  function linkifyEscaped(texto) {
-    var re = /(https?:\/\/[^\s<>"]+)/g;
-    var out = '';
-    var last = 0;
-    var m;
-    while ((m = re.exec(texto))) {
-      out += escapeHtml(texto.slice(last, m.index));
-      var url = m[0].replace(/[.,;:)]+$/, ''); // no arrastrar puntuación de cierre de frase
-      var cola = m[0].slice(url.length);
-      out += '<a href="' + escapeAttr(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a>' + escapeHtml(cola);
-      last = m.index + m[0].length;
-    }
-    out += escapeHtml(texto.slice(last));
-    return out;
-  }
-
   // Avance contra el tope de una categoría (mismo cálculo que progresoPresupuestoTexto, pero como datos)
   function progresoPresupuestoDatos(categoria) {
     var tope = Number((estado.presupuestos || {})[categoria]) || 0;
@@ -1023,26 +1021,6 @@
       '<div style="font-size:17px;font-weight:800">' + fmt(card.monto) + '</div></div>' + barra + '</div>';
   }
 
-  function chatBurbujaHTML(rol, texto, m, idx, idAnimado) {
-    if (rol === 'user') {
-      return '<div class="chat-msg chat-msg-user">' + linkifyEscaped(texto).replace(/\n/g, '<br>') + '</div>';
-    }
-    var tieneCards = m && m.cards && m.cards.length;
-    // Con tarjeta, el "✅ $ X en Categoría" textual sobra (la tarjeta ya lo dice)
-    var visible = tieneCards ? texto.replace(/\n\n✅ [^\n]*/, '') : texto;
-    var cuerpo = idAnimado
-      ? '<div class="chat-msg chat-msg-assistant" id="chatUltimaResp"></div>'
-      : '<div class="chat-msg chat-msg-assistant">' + linkifyEscaped(visible).replace(/\n/g, '<br>') + '</div>';
-    var tarjetas = tieneCards ? m.cards.map(function (c, j) { return chatTarjetaHTML(c, idx, j); }).join('') : '';
-    var hayDeshacer = !!(m && m.snap);
-    var acciones = '<div class="chat-actions">' +
-      '<button type="button" data-act="escuchar" data-i="' + idx + '" aria-label="Escuchar respuesta">' + ico('volume', 20) + '</button>' +
-      '<button type="button" data-act="copiar" data-i="' + idx + '" aria-label="Copiar respuesta">' + ico('copy', 20) + '</button>' +
-      (hayDeshacer ? '<button type="button" data-act="deshacer" data-i="' + idx + '" aria-label="Deshacer los cambios">' + ico('undo', 20) + '</button>' : '') +
-      '</div>';
-    return '<div class="chat-line"><span class="mini"></span><div class="chat-col">' + cuerpo + tarjetas + acciones + '</div></div>';
-  }
-
   function chatNombreUsuario() {
     if (!miUsuario) return '';
     var meta = miUsuario.user_metadata || {};
@@ -1050,73 +1028,84 @@
     return nombre.split(' ')[0];
   }
 
-  // Revela el texto de a poco (como si se estuviera "escribiendo"), en vez de
-  // pegarlo entero de golpe — mismo efecto visual que Gemini/ChatGPT, sin
-  // necesitar streaming real de la API (la respuesta ya llegó completa).
-  function animarTextoChat(el, textoCompleto) {
-    var i = 0;
-    var totalMs = Math.min(3200, Math.max(500, textoCompleto.length * 22));
-    var totalFrames = Math.max(1, Math.round(totalMs / 16));
-    var porFrame = Math.max(1, Math.ceil(textoCompleto.length / totalFrames));
-    function tick() {
-      i = Math.min(textoCompleto.length, i + porFrame);
-      el.innerHTML = escapeHtml(textoCompleto.slice(0, i)).replace(/\n/g, '<br>');
-      chatScrollAbajo();
-      if (i < textoCompleto.length) requestAnimationFrame(tick);
+  // ---- Datos reales para las tarjetas del chat ----
+  // La IA solo ELIGE qué tarjeta mostrar ("visual"); los números salen de acá (de los datos de la app), nunca del modelo.
+  // Se guarda una foto al momento de la respuesta: al reabrir la conversación la tarjeta sigue mostrando lo que se dijo.
+  var MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+  function datosVisualChat(tipo) {
+    var ctx = contextoFinancieroParaChat();
+    if (tipo === 'gastos_categorias') {
+      var rank = (ctx.rankingCategorias || []).slice(0, 5);
+      if (!rank.length) return null;
+      var ant = ctx.mesAnterior;
+      var variacion = (ant && ant.totalGastos > 0) ? Math.round(((ctx.totalGastos - ant.totalGastos) / ant.totalGastos) * 100) : null;
+      var serie = mesesOrdenados().slice(-6).map(function (k) { return { mes: MESES_CORTOS[parseInt(k.slice(5, 7), 10) - 1], total: totalGastos(k), actual: k === mesActivo }; });
+      return { tipo: tipo, mes: ctx.mesActivo, total: ctx.totalGastos, variacionPct: variacion, mesAnterior: ant ? ant.nombre : null, filas: rank.map(function (r) { return { nombre: r.nombre, monto: r.gastado, pct: r.porcentaje }; }), serie: serie };
     }
-    requestAnimationFrame(tick);
+    if (tipo === 'comparacion_meses') {
+      if (!ctx.mesAnterior || !ctx.variacionVsMesAnterior || !ctx.variacionVsMesAnterior.length) return null;
+      return { tipo: tipo, actual: ctx.mesActivo, anterior: ctx.mesAnterior.nombre, totalActual: ctx.totalGastos, totalAnterior: ctx.mesAnterior.totalGastos,
+        filas: ctx.variacionVsMesAnterior.map(function (v) { return { nombre: v.nombre, anterior: v.mesAnterior, actual: v.esteMes, pct: v.porcentaje }; }) };
+    }
+    if (tipo === 'presupuestos') {
+      var filas = [];
+      Object.keys(ctx.presupuestosPorCategoria || {}).forEach(function (c) {
+        var t = Number(ctx.presupuestosPorCategoria[c]) || 0; if (t <= 0) return;
+        var g = (ctx.gastosPorCategoria || {})[c] || 0;
+        filas.push({ nombre: getCatNombre(c), gastado: g, tope: t, pct: Math.round((g / t) * 100) });
+      });
+      if (!filas.length) return null;
+      filas.sort(function (a, b) { return b.pct - a.pct; });
+      return { tipo: tipo, mes: ctx.mesActivo, filas: filas.slice(0, 6) };
+    }
+    if (tipo === 'proyeccion') {
+      var p = ctx.proyeccionFinDeMes;
+      if (!p || !p.esMesEnCurso) return null;
+      return { tipo: tipo, mes: ctx.mesActivo, gastado: ctx.totalGastos, proyectado: Math.round(p.gastoPorRitmoActual), ingresos: ctx.totalIngresos, balanceProyectado: Math.round(p.balanceProyectado), porDia: p.disponiblePorDiaHastaFinDeMes, diasQueFaltan: ctx.diasQueFaltan };
+    }
+    return null;
   }
 
-  // animarUltimo: si es true y el último mensaje es del asistente, lo pinta
-  // vacío y lo va revelando con animarTextoChat() en vez de mostrarlo entero.
-  function renderChatMensajes(animarUltimo) {
-    var box = document.getElementById('chatMensajes');
-    if (!box) return;
-    box.classList.toggle('chat-vacio', !chatHistorial.length);
-    if (!chatHistorial.length) {
-      var nombre = chatNombreUsuario();
-      box.innerHTML = '<div class="chat-vacio-icon"><span class="mini" style="width:56px;height:56px"></span></div>' +
-        '<div class="chat-vacio-saludo">¿Qué necesitás' + (nombre ? ', ' + escapeHtml(nombre) : '') + '?</div>';
-      return;
-    }
-    var ultimoIdx = chatHistorial.length - 1;
-    var animar = animarUltimo && chatHistorial[ultimoIdx].rol === 'assistant';
-    box.innerHTML = chatHistorial.map(function (m, i) {
-      return chatBurbujaHTML(m.rol, m.texto, m, i, animar && i === ultimoIdx);
-    }).join('') +
-      (chatEnviando ? '<div class="chat-line"><span class="mini"></span><div class="chat-msg chat-msg-assistant chat-typing">Escribiendo…</div></div>' : '');
-    chatScrollAbajo();
-    if (animar) {
-      var el = document.getElementById('chatUltimaResp');
-      var ult = chatHistorial[ultimoIdx];
-      var textoAnim = (ult.cards && ult.cards.length) ? ult.texto.replace(/\n\n✅ [^\n]*/, '') : ult.texto;
-      if (el) animarTextoChat(el, textoAnim);
-    }
+  // Atajos para seguir la charla: salen de la tarjeta (no son respuestas inventadas)
+  function seguimientosChat(visual) {
+    var s = [];
+    try {
+      if (visual && visual.tipo === 'gastos_categorias') {
+        if (visual.filas[0]) s.push({ texto: 'Detalle de ' + visual.filas[0].nombre, pregunta: '¿En qué fui gastando dentro de ' + visual.filas[0].nombre + ' este mes?' });
+        if (visual.mesAnterior) s.push({ texto: 'Comparar con ' + String(visual.mesAnterior).split(' ')[0].toLowerCase(), pregunta: 'Compará este mes con el anterior: ¿en qué categorías gasté más y en cuáles menos?' });
+      } else if (visual && visual.tipo === 'comparacion_meses') {
+        s.push({ texto: '¿Cuánto podría ahorrar?', pregunta: 'Con esta comparación, ¿cuánto podría ahorrar este mes y dónde me conviene ajustar?' });
+      } else if (visual && visual.tipo === 'presupuestos') {
+        s.push({ texto: '¿Cómo me ajusto?', pregunta: '¿Cómo me conviene ajustar el resto del mes para no pasarme de los presupuestos?' });
+      } else if (visual && visual.tipo === 'proyeccion') {
+        s.push({ texto: 'Ver presupuestos', pregunta: '¿Cómo voy con los presupuestos?' });
+      }
+    } catch (e) { s = []; }
+    return s.slice(0, 2);
   }
 
-  // Acciones de cada respuesta: escuchar, copiar y deshacer un gasto recién anotado
-  function chatAccionMensaje(act, idx) {
-    var m = chatHistorial[idx];
-    if (!m) return;
-    if (act === 'escuchar') {
-      var limpio = (m.textoIA || m.texto || '');
-      if (chatVozExterna) chatVozExterna.hablar(limpio, null, true);
-      else if (window.speechSynthesis) { window.speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(limpio); u.lang = 'es-AR'; window.speechSynthesis.speak(u); }
-    } else if (act === 'copiar') {
-      var txt = (m.texto || '').replace(/\n\n✅ [^\n]*/, '');
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { toast('Copiado'); }, function () { toast('No pude copiar'); });
-      else toast('Tu navegador no deja copiar acá');
-    } else if (act === 'deshacer') {
-      deshacerCambiosChat(m);
-    }
+  // Sugerencias según cómo viene el mes (la interfaz las usa en la pantalla inicial)
+  function sugerenciasChat() {
+    var sug = [];
+    try {
+      var porCat = gastosPorCategoria(mesActivo);
+      var pres = estado.presupuestos || {};
+      var excedidos = Object.keys(pres).filter(function (c) { return Number(pres[c]) > 0 && (porCat[c] || 0) > Number(pres[c]); });
+      if (excedidos.length) sug.push({ texto: '¿Qué presupuesto me pasé?', pregunta: '¿Me pasé de algún presupuesto? Decime cuáles y por cuánto, y cómo lo puedo compensar.' });
+      if (mesActivo === mesActualKey()) sug.push({ texto: '¿Cómo cierro el mes?', pregunta: '¿Cómo voy a cerrar el mes si sigo a este ritmo? ¿Cuánto puedo gastar por día hasta fin de mes?' });
+      if (estado.meses[mesAnteriorKey(mesActivo)]) sug.push({ texto: 'Vs. mes pasado', pregunta: 'Compará este mes con el anterior: ¿en qué categorías gasté más y en cuáles menos?' });
+      if (balanceMes(mesActivo) < 0) sug.push({ texto: '¿Dónde recorto?', pregunta: 'Mis gastos superan mis ingresos. ¿Dónde me conviene recortar primero?' });
+      else sug.push({ texto: '¿Cuánto puedo ahorrar?', pregunta: '¿Cuánto podría ahorrar este mes y en qué categoría me conviene ajustar para ahorrar más?' });
+    } catch (e) { sug = []; }
+    return sug;
   }
 
   // Vuelve todo a como estaba ANTES de lo que hizo el asistente en este mensaje (foto en memoria).
   // Se conservan las conversaciones guardadas (estado.chats): lo único que se revierte son los datos.
-  function deshacerCambiosChat(m) {
-    if (!m || !m.snap) { toast('Ya no se puede deshacer ese cambio.'); return; }
+  function deshacerCambiosChat(m, silencioso) {
+    if (!m || !m.snap) { if (!silencioso) toast('Ya no se puede deshacer ese cambio.'); return false; }
     var chats = estado.chats;
-    try { estado = JSON.parse(m.snap); } catch (e) { toast('No pude deshacer.'); return; }
+    try { estado = JSON.parse(m.snap); } catch (e) { if (!silencioso) toast('No pude deshacer.'); return false; }
     estado.chats = chats;
     if (!estado.deudas) estado.deudas = [];
     if (!estado.catNombres) estado.catNombres = {};
@@ -1132,103 +1121,119 @@
     });
     guardar();
     render(false);
-    renderChatMensajes();
-    toast('Cambios deshechos');
+    emitirChat('mensajes');
+    if (!silencioso) toast('Cambios deshechos');
+    return true;
   }
 
-  // vista (opcional): 'voz' | 'chat'. asistente.js decide cuál mostrar si no se indica
-  // (voz si el navegador tiene dictado; si no, chat de texto).
-  // Atajos del chat según cómo vengas este mes: si hay un presupuesto excedido, el primero es sobre eso, etc.
-  // Los fijos de siempre quedan al final. Cada atajo manda una pregunta (data-q) o deja escrito el comienzo (data-pre).
-  function refrescarChipsChat() {
-    var cont = document.getElementById('chatChips');
-    if (!cont) return;
-    var sug = [];
-    try {
-      var porCat = gastosPorCategoria(mesActivo);
-      var pres = estado.presupuestos || {};
-      var excedidos = Object.keys(pres).filter(function (c) { return Number(pres[c]) > 0 && (porCat[c] || 0) > Number(pres[c]); });
-      if (excedidos.length) sug.push(['¿Qué presupuesto me pasé?', 'Me pasé de algún presupuesto? Decime cuáles y por cuánto, y cómo lo puedo compensar.']);
-      if (mesActivo === mesActualKey()) {
-        sug.push(['¿Cómo cierro el mes?', '¿Cómo voy a cerrar el mes si sigo a este ritmo? ¿Cuánto puedo gastar por día hasta fin de mes?']);
-      }
-      if (estado.meses[mesAnteriorKey(mesActivo)]) sug.push(['Vs. mes pasado', 'Compará este mes con el anterior: ¿en qué categorías gasté más y en cuáles menos?']);
-      if (balanceMes(mesActivo) < 0) sug.push(['¿Dónde recorto?', 'Mis gastos superan mis ingresos. ¿Dónde me conviene recortar primero?']);
-      else sug.push(['¿Cuánto puedo ahorrar?', '¿Cuánto podría ahorrar este mes y en qué categoría me conviene ajustar para ahorrar más?']);
-    } catch (e) { sug = []; }
-    var html = sug.slice(0, 3).map(function (x) {
-      return '<button class="chip" type="button" data-q="' + escapeAttr(x[1]) + '">' + escapeHtml(x[0]) + '</button>';
-    }).join('') +
-      '<button class="chip" type="button" data-q="¿Cuánto gasté este mes?">¿Cuánto gasté?</button>' +
-      '<button class="chip" type="button" data-q="¿En qué categoría gasto más?">¿En qué gasto más?</button>' +
-      '<button class="chip" type="button" data-pre="Gasté ">Anotar un gasto</button>';
-    cont.innerHTML = html;
-  }
-
+  // vista (opcional): 'voz' | 'chat'. asistente.js decide cuál mostrar si no se indica.
   function abrirChat(vista) {
     if (!modoCuenta || !miProyectoId) { toast('Iniciá sesión primero.'); return; }
-    // Cada vez que se abre la burbuja arranca una conversación nueva — las
-    // anteriores se retoman desde el ícono de historial, no automáticamente.
-    chatHistorial = [];
-    chatSesionId = null;
-    chatYaRegistrados = [];
-    var panel = document.getElementById('chatPanel');
-    if (panel) panel.classList.remove('modo-historial');
+    // Cada vez que se abre el asistente arranca una conversación nueva: las anteriores se retoman desde el historial
+    chatIniciarNueva();
     document.getElementById('chatBack').classList.add('open');
-    renderChatMensajes();
     renderListaCompra();
-    refrescarChipsChat();
     if (window.MFAsis) window.MFAsis.alAbrir(vista);
-    else if (panel) { panel.classList.add('on'); document.getElementById('chatBack').classList.add('modo-chat'); }
+    chatAsegurarNube().then(function () { emitirChat('historial'); });
   }
   function cerrarChat() {
+    if (chatEnviando) chatDetener();
     document.getElementById('chatBack').classList.remove('open');
     if (window.MFAsis) window.MFAsis.alCerrar();
   }
 
-  // alTerminar (opcional): se llama al final de todo el ciclo (con el texto
-  // que dijo la IA, o null si falló) — lo usa el Modo Voz para saber cuándo
-  // arrancar a hablar / volver a escuchar.
+  // Corta lo que se está generando. No se aplica NINGÚN cambio (los cambios llegan recién al final de la respuesta);
+  // lo que alcanzó a escribir queda en pantalla marcado como detenido.
+  function chatDetener() {
+    if (!chatEnviando || !chatTurno) return;
+    chatTurno.cancelar();
+  }
+
+  // Genera de nuevo la ÚLTIMA respuesta: primero deshace lo que esa respuesta haya cambiado en los datos
+  function chatRegenerar() {
+    if (chatEnviando) return;
+    var n = chatHistorial.length;
+    if (n < 2 || chatHistorial[n - 1].rol !== 'assistant' || chatHistorial[n - 2].rol !== 'user') return;
+    var ult = chatHistorial[n - 1], pregunta = chatHistorial[n - 2];
+    if (pregunta.adjuntos && pregunta.adjuntos.length) { toast('Esa respuesta usó archivos: adjuntalos de nuevo y volvé a preguntar.'); return; }
+    if (ult.snap && !deshacerCambiosChat(ult, true)) return;
+    if (window.MFDatos && MFDatos.activo() && ult.guardado && ult.id) MFDatos.eliminarMensaje(ult.id).catch(function (e) { console.error(e); });
+    chatHistorial.pop();
+    emitirChat('mensajes');
+    enviarMensajeChat(pregunta.texto, null, { modo: pregunta.origen === 'voz' ? 'voz' : 'texto', regenerar: true });
+  }
+
+  // alTerminar (opcional): se llama al final de todo el ciclo (con el texto que dijo la IA, o null si falló o se detuvo)
+  // opciones: { modo: 'voz'|'texto', adjuntos: { bin, texto, meta } (de MFAdj.paraEnviar()), regenerar: true }
   function enviarMensajeChat(texto, alTerminar, opciones) {
-    texto = texto.trim();
-    if (!texto || chatEnviando) { if (alTerminar) alTerminar(null); return; }
-    chatHistorial.push({ rol: 'user', texto: texto });
-    chatPersistirLog();
+    opciones = opciones || {};
+    texto = String(texto || '').trim();
+    var adj = opciones.adjuntos || { bin: [], texto: [], meta: [] };
+    var hayAdj = !!(adj.bin.length || adj.texto.length);
+    if ((!texto && !hayAdj) || chatEnviando) { if (alTerminar) alTerminar(null); return; }
+    var modo = opciones.modo === 'voz' ? 'voz' : 'texto';
+    if (!texto) texto = adj.meta.length > 1 ? 'Analizá los archivos que adjunté.' : 'Analizá el archivo que adjunté.';
+    if (!opciones.regenerar) {
+      chatHistorial.push({ id: nuevoId(), rol: 'user', texto: texto, origen: modo, adjuntos: adj.meta.length ? adj.meta : undefined });
+      chatPersistirLog();
+    }
     chatEnviando = true;
-    renderChatMensajes();
+    emitirChat('enviando', true); emitirChat('mensajes');
     // Al armar el historial para la IA, mandamos SOLO lo que ella misma dijo
     // (sin el "✅ ..." que agrega el cliente) — si no, la IA ve sus propias
     // confirmaciones viejas en el historial y tiende a repetirlas/recontarlas.
     // Los avisos de falla ("No entendí…", "No pude responder…") no se le mandan: solo la confundirían
     var historialParaIA = chatHistorial.slice(0, -1).filter(function (h) {
-      return !(h.rol === 'assistant' && /^(No entendí bien|No pude responder ahora|Perdón, se me trabó)/.test(h.texto || ''));
+      return !(h.rol === 'assistant' && (h.falla || /^(No entendí bien|No pude responder ahora|Perdón, se me trabó)/.test(h.texto || '')));
     }).map(function (h) {
-      return { rol: h.rol, texto: h.textoIA || h.texto };
+      var t = h.textoIA || h.texto;
+      if (h.adjuntos && h.adjuntos.length) t += ' [adjuntó: ' + h.adjuntos.map(function (a) { return a.nombre; }).join(', ') + ']';
+      return { rol: h.rol, texto: t };
     });
-    // La respuesta llega de a pedazos (stream): el texto se ve en vivo y la voz empieza con la primera frase
+    // La respuesta llega de a pedazos (stream): el texto se ve en vivo y, en modo voz, empieza a sonar con la primera frase
     var textoVivo = '';
     var vozSesion = null;
+    var turno = { cancelado: false, ctrl: (typeof AbortController !== 'undefined') ? new AbortController() : null };
+    chatTurno = turno;
+    turno.cancelar = function () {
+      if (turno.cancelado) return;
+      turno.cancelado = true;
+      if (turno.ctrl) { try { turno.ctrl.abort(); } catch (e) {} }
+      if (vozSesion && chatVozExterna && chatVozExterna.cancelar) chatVozExterna.cancelar();
+      chatEnviando = false; chatTurno = null;
+      var parcial = textoVivo.trim();
+      if (parcial) chatHistorial.push({ id: nuevoId(), rol: 'assistant', texto: parcial, textoIA: parcial, detenido: true, origen: modo });
+      chatPersistirLog();
+      emitirChat('enviando', false); emitirChat('parcial', ''); emitirChat('mensajes');
+      if (alTerminar) alTerminar(null);
+    };
     function alParcial(trozo) {
+      if (turno.cancelado) return;
       textoVivo += trozo;
-      var el = document.querySelector('#chatMensajes .chat-typing, #chatMensajes .chat-vivo');
-      if (el) { el.textContent = textoVivo; el.classList.remove('chat-typing'); el.classList.add('chat-vivo'); chatScrollAbajo(); }
+      emitirChat('parcial', textoVivo);
     }
     function alFrase(frase) {
-      if (!chatVozActivada || !chatVozExterna || !chatVozExterna.iniciar) return;
+      if (turno.cancelado || modo !== 'voz' || !chatVozActivada || !chatVozExterna || !chatVozExterna.iniciar) return;
       if (!vozSesion) vozSesion = chatVozExterna.iniciar();
       vozSesion.agregar(frase);
     }
-    llamarChatIA({ mensaje: texto, historial: historialParaIA, contexto: contextoFinancieroParaChat(), modo: (opciones && opciones.modo === 'voz') ? 'voz' : 'texto' },
-      alParcial, alFrase).then(function (res) {
-      chatEnviando = false;
-      if (res.error || !res.data || res.data.error) {
-        if (vozSesion) vozSesion.terminar(null);
-        chatHistorial.push({ rol: 'assistant', texto: 'No pude responder ahora, intentá de nuevo en un rato.' });
-        chatPersistirLog();
-        renderChatMensajes(true);
-        if (alTerminar) alTerminar(null);
-        return;
-      }
+    function falla() {
+      if (turno.cancelado) return;
+      chatEnviando = false; chatTurno = null;
+      if (vozSesion) vozSesion.terminar(null);
+      chatHistorial.push({ id: nuevoId(), rol: 'assistant', texto: 'No pude responder ahora, intentá de nuevo en un rato.', falla: true, origen: modo });
+      chatPersistirLog();
+      emitirChat('enviando', false); emitirChat('parcial', ''); emitirChat('mensajes');
+      if (alTerminar) alTerminar(null);
+    }
+    llamarChatIA({
+      mensaje: texto, historial: historialParaIA, contexto: contextoFinancieroParaChat(), modo: modo,
+      preferencias: { longitud: asisPrefs.longitud, tarjetas: !!asisPrefs.tarjetas },
+      adjuntos: adj.bin.length ? adj.bin : undefined, adjuntosTexto: adj.texto.length ? adj.texto : undefined
+    }, alParcial, alFrase, turno).then(function (res) {
+      if (turno.cancelado) return;
+      if (res.error || !res.data || res.data.error) { falla(); return; }
+      chatEnviando = false; chatTurno = null;
       // Freno de seguridad: si la IA repite (por error) un gasto que ya se
       // registró en esta conversación, NO lo volvemos a cargar — evita
       // duplicar gastos reales por una confusión del modelo.
@@ -1237,7 +1242,7 @@
       var lineaPermiso = null;
       if (hayCambios && miRol === 'lector') {
         // Cuenta de solo lectura: el asistente puede contestar, pero no modificar nada
-        datos = { respuesta: datos.respuesta, registrar: [], presupuesto: null, pagosDeudas: [], acciones: [] };
+        datos = { respuesta: datos.respuesta, registrar: [], presupuesto: null, pagosDeudas: [], acciones: [], visual: datos.visual };
         hayCambios = false;
         lineaPermiso = '🔒 Tu cuenta es de solo lectura, así que no puedo modificar datos.';
       }
@@ -1294,36 +1299,36 @@
       if (presupuestoTexto) textoMostrado += '\n\n' + presupuestoTexto;
       if (progresoLineas.length) textoMostrado += '\n\n' + progresoLineas.join('\n');
       if (lineaPermiso) textoMostrado += '\n\n' + lineaPermiso;
+      // Tarjeta de datos (solo si el usuario no la apagó y no hubo cambios en este mismo mensaje)
+      var visual = null;
+      if (asisPrefs.tarjetas && datos.visual && !hayCambios) { try { visual = datosVisualChat(datos.visual); } catch (e) { visual = null; } }
       // Solo se puede deshacer lo último que hizo el asistente (la foto vieja ya no sirve)
       chatHistorial.forEach(function (h) { if (h.snap) h.snap = null; });
-      // `cards` y `snap` viven solo en memoria (chatPersistirLog no los guarda): no cambia el modelo de datos
-      chatHistorial.push({ rol: 'assistant', texto: textoMostrado, textoIA: textoIA, cards: tarjetas.length ? tarjetas : undefined, snap: snap || undefined });
+      // `cards`, `snap` y `seguimientos` viven solo en memoria: no cambian el modelo de datos
+      chatHistorial.push({ id: nuevoId(), rol: 'assistant', texto: textoMostrado, textoIA: textoIA, origen: modo, visual: visual || undefined,
+        cards: tarjetas.length ? tarjetas : undefined, snap: snap || undefined, seguimientos: visual ? seguimientosChat(visual) : undefined, nuevo: true });
       chatPersistirLog();
-      // Si el texto ya se fue viendo en vivo, no se vuelve a "tipear" desde cero
-      renderChatMensajes(!textoVivo);
+      emitirChat('enviando', false); emitirChat('parcial', ''); emitirChat('mensajes');
       renderListaCompra();
-      if (vozSesion) {
-        // Ya se está hablando por frases: se suma lo que falte (por ejemplo si cambió la respuesta tras buscar en la web) y se cierra
-        var yaDicho = textoVivo.trim();
-        if (yaDicho && textoIA.trim().indexOf(yaDicho) !== 0) vozSesion.agregar(textoIA);
-        vozSesion.terminar(function () { if (alTerminar) alTerminar(textoIA); });
+      if (modo === 'voz') {
+        if (!chatVozActivada) { if (alTerminar) alTerminar(textoIA); }
+        else if (vozSesion) {
+          // Ya se está hablando por frases: se suma lo que falte (por ejemplo si cambió la respuesta tras buscar en la web) y se cierra
+          var yaDicho = textoVivo.trim();
+          if (yaDicho && textoIA.trim().indexOf(yaDicho) !== 0) vozSesion.agregar(textoIA);
+          vozSesion.terminar(function () { if (alTerminar) alTerminar(textoIA); });
+        } else chatHablar(textoIA, function () { if (alTerminar) alTerminar(textoIA); });
       } else {
-        chatHablar(textoIA, function () { if (alTerminar) alTerminar(textoIA); });
+        // Chat de texto: respuesta SOLO escrita, nunca se reproduce audio
+        if (alTerminar) alTerminar(textoIA);
       }
-    }).catch(function () {
-      chatEnviando = false;
-      if (vozSesion) vozSesion.terminar(null);
-      chatHistorial.push({ rol: 'assistant', texto: 'No pude responder ahora, intentá de nuevo en un rato.' });
-      chatPersistirLog();
-      renderChatMensajes(true);
-      if (alTerminar) alTerminar(null);
-    });
+    }).catch(function () { falla(); });
   }
 
   // Pide la respuesta al asistente. Primero por STREAM (llegan frases a medida que la IA las arma: se puede
   // mostrar y hablar sin esperar el final); si el stream no anda, cae al pedido normal.
   // Devuelve una promesa con { data, error }, igual que supabase.functions.invoke.
-  function llamarChatIA(cuerpo, alParcial, alFrase) {
+  function llamarChatIA(cuerpo, alParcial, alFrase, turno) {
     var recibioAlgo = false;
     return sbClient.auth.getSession().then(function (r) {
       var s = r.data && r.data.session;
@@ -1331,7 +1336,8 @@
       return fetch(CUENTA_URL + '/functions/v1/chat-ia', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + s.access_token, 'apikey': CUENTA_ANON_KEY },
-        body: JSON.stringify(Object.assign({}, cuerpo, { stream: true }))
+        body: JSON.stringify(Object.assign({}, cuerpo, { stream: true })),
+        signal: turno && turno.ctrl ? turno.ctrl.signal : undefined
       });
     }).then(function (res) {
       if (!res.ok || !res.body || !res.body.getReader) throw new Error('sin stream');
@@ -1358,6 +1364,7 @@
         throw new Error(errorMsg || 'el stream se cortó');
       });
     }).catch(function (e) {
+      if (turno && turno.cancelado) return { data: null, error: e };
       // Si ya se mostró o habló algo, NO se repite el pedido (saldría duplicado): se informa el error
       if (recibioAlgo) return { data: null, error: e };
       return sbClient.functions.invoke('chat-ia', { body: cuerpo });
@@ -5000,7 +5007,6 @@
     document.getElementById('pendBtn').onclick = modalPendientes;
     document.getElementById('modal').addEventListener('click', pendienteClick);
     document.getElementById('modal').addEventListener('change', pendienteCambio);
-    document.getElementById('chatCamBtn').onclick = abrirEscanerBarras;
     var lcBox = document.getElementById('listaCompra');
     lcBox.addEventListener('click', listaCompraClick);
     lcBox.addEventListener('change', function (e) {
@@ -5009,39 +5015,9 @@
       listaCompra().super = e.target.value; guardar(); document.getElementById('bcSuper').textContent = superNombre(e.target.value);
     });
     document.getElementById('chatFab').onclick = function () { abrirChat(); };
-    document.getElementById('chatClose').onclick = cerrarChat;
-    (function () {
-      var inp = document.getElementById('chatInput');
-      function enviarYLimpiar() { enviarMensajeChat(inp.value); inp.value = ''; }
-      document.getElementById('chatSendBtn').onclick = enviarYLimpiar;
-      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') enviarYLimpiar(); });
-      // Atajos de preguntas (mandan el mensaje) y de inicio de frase (lo dejan escrito)
-      document.getElementById('chatChips').addEventListener('click', function (e) {
-        var b = e.target.closest('[data-q], [data-pre]');
-        if (!b) return;
-        var q = b.getAttribute('data-q');
-        if (q) enviarMensajeChat(q);
-        else { inp.value = b.getAttribute('data-pre'); inp.focus(); }
-      });
-      // Acciones de cada respuesta del asistente (escuchar, copiar, deshacer)
-      document.getElementById('chatMensajes').addEventListener('click', function (e) {
-        var b = e.target.closest('[data-act]');
-        if (b) chatAccionMensaje(b.getAttribute('data-act'), parseInt(b.getAttribute('data-i'), 10));
-      });
-    })();
-    var chatHistorialBtn = document.getElementById('chatHistorialBtn');
-    if (chatHistorialBtn) chatHistorialBtn.onclick = chatToggleHistorialVista;
-    var chatHistBackdrop = document.getElementById('chatHistBackdrop');
-    if (chatHistBackdrop) chatHistBackdrop.onclick = chatCerrarHistorialVista;
-    var chatVozBtn = document.getElementById('chatVozToggle');
-    if (chatVozBtn) chatVozBtn.onclick = function () { chatSetVoz(!chatVozActivada); };
+    // La interfaz del chat (escritura, adjuntos, historial, voz) la conectan asistente-chat.js y asistente.js
     chatVozActualizarUI();
     renderAjustes();
-    var chatMicBtn = document.getElementById('chatMicBtn');
-    if (chatMicBtn) {
-      if (!chatMicDisponible()) chatMicBtn.style.display = 'none';
-      else chatMicBtn.onclick = chatToggleMic;
-    }
     document.getElementById('importFile').addEventListener('change', function (e) {
       if (e.target.files[0]) importarArchivo(e.target.files[0]);
       e.target.value = '';
@@ -5138,7 +5114,34 @@
     abrir: abrirChat,
     cerrar: cerrarChat,
     toast: toast,
-    ico: ico
+    ico: ico,
+    // ---- Conversación (la interfaz la lee y la maneja desde acá) ----
+    mensajes: function () { return chatHistorial; },
+    titulo: chatTituloActual,
+    sesionId: function () { return chatSesionId; },
+    suscribir: suscribirChat,
+    detener: chatDetener,
+    regenerar: chatRegenerar,
+    deshacer: function (m) { return deshacerCambiosChat(m); },
+    hablar: function (texto, alTerminar) { chatHablar(texto, alTerminar); },   // solo por un toque del usuario (botón "Escuchar")
+    nombreUsuario: chatNombreUsuario,
+    sugerencias: sugerenciasChat,
+    htmlTarjetaGasto: chatTarjetaHTML,
+    escanearBarras: function () { abrirEscanerBarras(); },
+    // ---- Historial ----
+    asegurarNube: chatAsegurarNube,
+    nube: chatNubeActiva,
+    listarConversaciones: chatListarSesiones,
+    nuevaConversacion: chatIniciarNueva,
+    cargarConversacion: chatCargarSesion,
+    renombrarConversacion: chatRenombrarSesion,
+    eliminarConversacion: chatEliminarSesion,
+    eliminarTodasConversaciones: chatEliminarTodo,
+    exportarConversaciones: chatExportar,
+    // ---- Preferencias ----
+    prefs: function () { return asisPrefs; },
+    setPrefs: setAsisPrefs,
+    fmt: fmt
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

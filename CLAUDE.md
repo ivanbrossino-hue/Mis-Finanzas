@@ -15,7 +15,7 @@ Dos versiones de la misma app + backend en Supabase:
 
 - Cada `app.js` es un único IIFE `'use strict'`, funciones planas, sin módulos. `render()` re-renderiza todo; `actualizarCalculos()` es la liviana (no pierde foco de inputs).
 - `datos-iniciales.js` **debe quedar siempre vacío** (`{meses:{}, deudas:[]}`): la app está en una URL pública (GitHub Pages) y antes tenía datos reales.
-- `movil/sw.js`: cachea solo el cascarón estático; **subir `CACHE_VERSION` (hoy `v73`) y los `?v=` de `app.js` (`50`) / `styles.css` (`46`) / `asistente.js` (`7`) en `ASSETS` e `index.html` cada vez que se cambie algo**. También maneja Web Push (`push`, `notificationclick`).
+- `movil/sw.js`: cachea solo el cascarón estático; **subir `CACHE_VERSION` (hoy `v75`) y los `?v=` de `app.js` (`52`) / `styles.css` (`46`) / `asistente.js` (`8`) / `asistente.css` y `asistente-*.js` (`1`) en `ASSETS` e `index.html` cada vez que se cambie algo**. También maneja Web Push (`push`, `notificationclick`).
 - Categorías fijas (`CATEGORIAS` en `app.js`): vivienda, trabajo, alimentacion, transporte, salud, educacion, mascota, entretenimiento, ropa, seguros, ahorro. Están **duplicadas** en `nube/telegram-bot/index.ts` y `nube/chat-ia/index.ts` — si se agrega una, tocar los tres.
 
 ### Modelo de datos (`estado`)
