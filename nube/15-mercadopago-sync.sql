@@ -1,5 +1,5 @@
 -- ============================================================
---  Mercado Pago -> Mis Finanzas: lee los pagos de tu cuenta cada 10 minutos
+--  Mercado Pago -> Mis Finanzas: lee los pagos de tu cuenta cada minuto
 --  (transferencias enviadas, pagos con QR, dinero recibido) y los deja como
 --  propuestas en "Pendientes" de la app (o los registra solos si ya conocen
 --  el comercio y activaste MP_AUTO). Corre solo en Supabase (pg_cron + pg_net,
@@ -21,13 +21,13 @@ alter table public.movimientos_pendientes
   add constraint movimientos_pendientes_origen_check
   check (origen in ('android-notif', 'ios-comprobante', 'manual', 'mercadopago'));
 
--- 2) El cron: cada 10 minutos
+-- 2) El cron: cada minuto (aviso casi inmediato). Si ya lo habías programado cada 10, este schedule lo reemplaza (mismo nombre)
 create extension if not exists pg_cron with schema extensions;
 create extension if not exists pg_net with schema extensions;
 
 select cron.schedule(
   'mercadopago-sync-mis-finanzas',
-  '*/10 * * * *',
+  '* * * * *',
   $$
   select net.http_post(
     url := 'https://iivjrpfkwkxgxzgyzrvq.supabase.co/functions/v1/gasto-rapido/mp-sync',

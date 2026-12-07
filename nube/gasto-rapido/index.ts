@@ -642,7 +642,7 @@ async function sincronizarMercadoPago(req: Request): Promise<Response> {
     try { await sincronizarCuenta(tokens[i]); resumen.cuentas++; }
     catch (e) { if (i === 0) throw e; console.error("mp-sync: falló la cuenta 2", (e as Error)?.message); await logMP(s.proyectoId, "error_cuenta_2", {}); }
   }
-  if (!simular) await logMP(s.proyectoId, "ok", { revisados: resumen.revisados, nuevos: resumen.nuevos, auto: resumen.auto_registrados, cuentas: resumen.cuentas });
+  if (!simular && resumen.nuevos > 0) await logMP(s.proyectoId, "ok", { revisados: resumen.revisados, nuevos: resumen.nuevos, auto: resumen.auto_registrados, cuentas: resumen.cuentas });
   return json({ ok: true, ...resumen, ...(simular ? { detalle } : {}) });
 
   async function sincronizarCuenta(MP_TOKEN: string) {

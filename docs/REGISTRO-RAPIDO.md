@@ -243,7 +243,7 @@ En este orden. No generes tokens antes del paso **e**. Cada paso con deploy o me
 ## Mercado Pago por API (sin depender de las notificaciones)
 
 `POST /gasto-rapido/mp-sync` (solo cron, header `x-cron-secret`) consulta `GET /v1/payments/search` de la cuenta de
-Mercado Pago (Access Token de producción de una aplicación propia) cada 10 minutos y deja una propuesta por cada
+Mercado Pago (Access Token de producción de una aplicación propia) cada minuto y deja una propuesta por cada
 pago aprobado: **pagaste vos** (`payer_id` = tu cuenta: transferencias, QR, pagos) → gasto; **te pagaron**
 (`collector_id` = tu cuenta) → ingreso. Se ignoran las recargas desde el banco (`account_fund`), lo rechazado y
 lo reembolsado. Un pago = una propuesta para siempre (huella = sha256 del id de pago): no duplica aunque se
