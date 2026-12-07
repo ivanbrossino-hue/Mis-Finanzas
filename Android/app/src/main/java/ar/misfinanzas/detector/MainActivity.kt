@@ -80,6 +80,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_AVISOS)
         }
 
+        Fcm.registrar(this)
         AvisosPagosWorker.programar(this)   // avisos de pagos nuevos de Mercado Pago (cada 15 min)
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) manejarIntent(intent, inicial = true)

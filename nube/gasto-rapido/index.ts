@@ -9,6 +9,7 @@
 //  POST /propuesta                   {origen, texto | imagenBase64}  interpreta con Claude y deja una propuesta pendiente
 //  POST /propuesta/:id/confirmar     {categoria?, concepto?, monto?}  registra la propuesta
 //  POST /propuesta/:id/ignorar
+//  POST /fcm                         {token}  (solo APK) registra el token de Firebase para recibir avisos instantáneos
 //  POST /deshacer                    {id}  revierte un registro hecho por este mecanismo (menos de 10 minutos)
 //  POST /mp-sync                     (solo cron, header x-cron-secret) lee los últimos pagos de Mercado Pago y deja propuestas; ver nube/15-mercadopago-sync.sql
 //
@@ -53,7 +54,7 @@ const ORIGENES_AUTOMATICOS = ["android-notif", "ios-comprobante"];
 const PERMISOS: Record<string, string[]> = {
   gasto: ["config", "gasto", "propuesta", "deshacer"],
   // "resumen" (solo lectura de totales) lo usan los widgets del APK de Android
-  detector: ["config", "resumen", "propuesta", "confirmar", "ignorar", "deshacer"],
+  detector: ["config", "resumen", "propuesta", "confirmar", "ignorar", "deshacer", "fcm"],
 };
 
 // Mensaje legible (en español) por defecto para cada código de error. Todas las respuestas de error llevan {error, mensaje}.
@@ -592,9 +593,55 @@ async function logMP(proyectoId: string | null, resultado: string, datos: Record
   } catch { /* el log nunca debe romper la sincronización */ }
 }
 
+// ---- Avisos al APK de Android por Firebase Cloud Messaging (FCM HTTP v1) ----
+// Secreto FIREBASE_SERVICE_ACCOUNT = el JSON de la cuenta de servicio de Firebase. Solo se usa para enviar mensajes.
+const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+let tokenFcmCache: { t: string; exp: number } | null = null;
+async function tokenAccesoFCM(sa: any): Promise<string> {
+  if (tokenFcmCache && tokenFcmCache.exp > Date.now() + 60_000) return tokenFcmCache.t;
+  const ahora = Math.floor(Date.now() / 1000);
+  const cab = b64url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const cuerpo = b64url(enc.encode(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: ahora, exp: ahora + 3600 })));
+  const pem = String(sa.private_key).replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "");
+  const clave = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(pem), (c) => c.charCodeAt(0)), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const firma = b64url(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", clave, enc.encode(`${cab}.${cuerpo}`)));
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${cab}.${cuerpo}.${firma}` }), signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) throw new Error("fcm_auth_" + r.status);
+  const j = await r.json();
+  tokenFcmCache = { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  return tokenFcmCache.t;
+}
+async function avisarFCM(proyectoId: string, datos: Record<string, string>) {
+  try {
+    const crudo = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
+    if (!crudo) return;
+    const sa = JSON.parse(crudo);
+    const r = await rest(`fcm_tokens?proyecto_id=eq.${proyectoId}&select=id,token`);
+    const lista = r.ok ? await r.json() : [];
+    if (!lista.length) return;
+    const acceso = await tokenAccesoFCM(sa);
+    await Promise.all(lista.map(async (t: any) => {
+      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+        method: "POST", headers: { Authorization: `Bearer ${acceso}`, "Content-Type": "application/json" },
+        // Solo datos + prioridad alta: la app arma la notificación y la despierta aunque esté cerrada
+        body: JSON.stringify({ message: { token: t.token, data: datos, android: { priority: "HIGH", ttl: "3600s" } } }), signal: AbortSignal.timeout(15_000),
+      });
+      if (res.status === 404 || res.status === 400) {
+        const e = await res.text();
+        if (/UNREGISTERED|NOT_FOUND|INVALID_ARGUMENT/.test(e)) await rest(`fcm_tokens?id=eq.${t.id}`, { method: "DELETE" });
+      } else if (!res.ok) console.error("mp-sync: fcm falló", res.status);
+    }));
+  } catch (e) { console.error("mp-sync: fcm no disponible", (e as Error)?.message); }
+}
+
 // Notificación push al celular/PC de los miembros: un aviso por cada pago nuevo.
 // Usa las claves VAPID que ya usa enviar-notificacion. Si falta algo o falla, no afecta el registro.
 async function avisarPagoMP(proyectoId: string, titulo: string, cuerpo: string, url: string, tag: string) {
+  const idP = tag.replace(/^mp-/, "");
+  await avisarFCM(proyectoId, { titulo, cuerpo, id: idP, nota: url.includes("nota=1") ? "1" : "0" });
   try {
     const pub = Deno.env.get("VAPID_PUBLIC_KEY"), priv = Deno.env.get("VAPID_PRIVATE_KEY");
     if (!pub || !priv) return;
@@ -722,6 +769,7 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
   else if (req.method === "POST" && a === "propuesta" && b && c === "confirmar") accion = "confirmar";
   else if (req.method === "POST" && a === "propuesta" && b && c === "ignorar") accion = "ignorar";
   else if (req.method === "POST" && a === "deshacer" && !b) accion = "deshacer";
+  else if (req.method === "POST" && a === "fcm" && !b) accion = "fcm";
   else throw new ErrorApi(404, "ruta_inexistente");
   if (!(PERMISOS[s.alcance] || []).includes(accion)) throw new ErrorApi(403, "alcance_insuficiente", `Este token (${s.alcance}) no puede usar ${accion}`);
   await consumirCupo(s.tokenId);
@@ -938,6 +986,19 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
       resuelto_en: new Date().toISOString(), resuelto_por: s.userId,
     });
     return json({ ...resultado, propuesta: p.id }, resultado.repetido ? 200 : 201);
+  }
+
+  // ---------- POST /fcm  {token}  el APK registra su token de Firebase para recibir avisos instantáneos
+  if (accion === "fcm") {
+    const body = await leerJson(req, 4_000);
+    const tk = String(body.token ?? "").trim();
+    if (!/^[A-Za-z0-9_:\-]{50,400}$/.test(tk)) throw new ErrorApi(400, "datos_invalidos", "Token de Firebase inválido");
+    const r = await rest("fcm_tokens?on_conflict=token", {
+      method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ token: tk, proyecto_id: s.proyectoId, user_id: s.userId, dispositivo: s.dispositivo, actualizado_en: new Date().toISOString() }),
+    });
+    if (!r.ok) throw new ErrorApi(502, "no_pude_guardar");
+    return json({ ok: true });
   }
 
   // ---------- POST /deshacer

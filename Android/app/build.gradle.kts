@@ -34,7 +34,13 @@ android {
     }
 }
 
+// Avisos instantáneos (Firebase): se activan solo si pusiste app/google-services.json (ver README). Sin ese archivo el APK compila igual y usa la consulta cada 15 min.
+val usaFirebase = file("google-services.json").exists()
+if (usaFirebase) apply(plugin = "com.google.gms.google-services")
+
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
+    implementation("com.google.firebase:firebase-messaging")   // sin google-services.json no se inicia y el código lo detecta (ver Fcm.kt)
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.browser:browser:1.8.0")   // Chrome Custom Tabs: login con Google en el navegador

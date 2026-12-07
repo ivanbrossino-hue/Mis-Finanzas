@@ -161,3 +161,9 @@ que sumarla ahí para que se vea con tilde y mayúscula.
 `AvisosPagosWorker` (WorkManager, cada 15 min) consulta `GET /resumen` y muestra una notificación nativa por cada pago nuevo
 (pendiente de categoría o registrado solo). Al tocarla abre la app en ese pago (`?pendiente=<id>`). Cada pago se avisa una vez;
 la primera corrida solo anota lo que ya existía. Es la cota de Android: para avisos instantáneos hace falta Firebase Cloud Messaging.
+
+## Avisos instantáneos (Firebase Cloud Messaging)
+1. En [Firebase](https://console.firebase.google.com) creá un proyecto, agregá una app Android con el nombre de paquete `ar.misfinanzas.detector` y bajá `google-services.json`.
+2. Copialo a `android/app/google-services.json` (ya no hace falta nada más: el plugin se activa solo si el archivo existe).
+3. En Firebase → Configuración del proyecto → Cuentas de servicio → "Generar nueva clave privada": ese JSON va como secreto `FIREBASE_SERVICE_ACCOUNT` en Supabase (Edge Functions → Secrets).
+4. Recompilá el APK. Al abrirlo registra su token en el servidor (`POST /fcm`) y desde ahí cada pago nuevo de Mercado Pago llega en segundos. Sin Firebase sigue funcionando la consulta cada 15 min.
