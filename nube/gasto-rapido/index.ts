@@ -796,8 +796,12 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
       }));
 
     // Pagos detectados (Android/iPhone) que esperan confirmación en la app
-    const pr = await rest(`movimientos_pendientes?proyecto_id=eq.${s.proyectoId}&estado=eq.pendiente&select=tipo,monto,comercio&order=creado_en.desc&limit=50`);
+    const pr = await rest(`movimientos_pendientes?proyecto_id=eq.${s.proyectoId}&estado=eq.pendiente&select=id,tipo,monto,comercio&order=creado_en.desc&limit=50`);
     const pend: any[] = pr.ok ? await pr.json() : [];
+    // Lo que se registró solo en la última hora (para que el APK avise "registré X, ¿querés agregar una nota?")
+    const desdeAuto = new Date(Date.now() - 3600_000).toISOString();
+    const ar = await rest(`movimientos_pendientes?proyecto_id=eq.${s.proyectoId}&estado=eq.auto_registrado&resuelto_en=gte.${encodeURIComponent(desdeAuto)}&select=id,monto,comercio,categoria_final&order=resuelto_en.desc&limit=10`);
+    const autos: any[] = ar.ok ? await ar.json() : [];
 
     return json({
       mes: mk, existe: !!m, generado: new Date().toISOString(),
@@ -808,8 +812,9 @@ async function manejar(req: Request, ruta: string[]): Promise<Response> {
       presupuestos, ultimos,
       pendientes: {
         cantidad: pend.length,
-        items: pend.slice(0, 3).map((p: any) => ({ tipo: p.tipo, monto: Number(p.monto) || 0, comercio: p.comercio ? limpiarTexto(p.comercio, 40) : null })),
+        items: pend.slice(0, 5).map((p: any) => ({ id: p.id, tipo: p.tipo, monto: Number(p.monto) || 0, comercio: p.comercio ? limpiarTexto(p.comercio, 40) : null })),
       },
+      auto_registrados: autos.map((p: any) => ({ id: p.id, monto: Number(p.monto) || 0, comercio: p.comercio ? limpiarTexto(p.comercio, 40) : null, categoria: p.categoria_final || null })),
     });
   }
 
