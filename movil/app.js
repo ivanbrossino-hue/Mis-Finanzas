@@ -1735,7 +1735,7 @@
         return '<option value="' + escapeAttr(f) + '"' + (f === elegida ? ' selected' : '') + '>' + escapeHtml(f) + '</option>';
       }).join('');
   }
-  function modalPendientes() {
+  function modalPendientes(foco) {
     if (!puedeAtajos()) return;
     cargarPendientes().then(function (lista) {
       var cuerpo;
@@ -1754,13 +1754,41 @@
             '<div class="rs">' + fechaCortaApp(String(p.fecha)) + ' · ' + origen + (p.confianza != null && Number(p.confianza) >= 0.7 ? ' · comercio conocido' : '') + '</div></div>' +
             '<div class="amt">' + (esIng ? '+ ' : '- ') + fmt(p.monto) + '</div></div>' +
             (esIng ? '' : '<div class="pend-sel"><select class="pCat" aria-label="Categoría">' + (p.categoria_sugerida ? '' : '<option value="">Elegí una categoría…</option>') + opcCat + '</select>' +
-              '<select class="pFila" aria-label="Fila">' + opcionesFilaPend(p.categoria_sugerida || '', mk, p.fila_sugerida) + '</select></div>') +
+              '<select class="pFila" aria-label="Fila">' + opcionesFilaPend(p.categoria_sugerida || '', mk, p.fila_sugerida) + '</select></div>' +
+              '<input type="text" class="pNota" maxlength="80" placeholder="Nota (opcional): qué compraste" aria-label="Nota" style="width:100%;margin-top:6px">') +
             '<div class="pend-acc"><button type="button" class="chip" data-pend="ignorar">Ignorar</button><button type="button" class="chip lc-ok" data-pend="registrar">Registrar</button></div></div>';
         }).join('');
       }
       abrirModal('<h3>Pendientes de confirmar</h3><p class="sub">Revisá la categoría y registrá, o ignorá lo que no sea un gasto tuyo.</p><div class="pend-lista">' + cuerpo + '</div>' +
         '<div class="modal-actions"><button class="btn btn-ghost" id="pendCerrar">Cerrar</button></div>');
       document.getElementById('pendCerrar').onclick = cerrarModal;
+      if (foco) {
+        var el = document.querySelector('.pend-item[data-pid="' + String(foco).replace(/[^a-z0-9-]/gi, '') + '"]');
+        if (el) { el.style.outline = '2px solid var(--accent, #7aa2ff)'; el.style.borderRadius = '12px'; setTimeout(function () { el.scrollIntoView({ block: 'center' }); }, 60); }
+      }
+    });
+  }
+  // Aviso push de un pago nuevo: ?pendiente=<id> abre la propuesta para elegir categoría; con &nota=1 (ya registrado solo) pide la nota.
+  function abrirPendienteDesdeAviso(id, pedirNota) {
+    if (!id || !puedeAtajos()) return;
+    cargarPendientes().then(function (lista) {
+      if (lista.some(function (x) { return x.id === id; })) { modalPendientes(id); return; }
+      var movId = 'rp_' + id;
+      var mv = null;
+      Object.keys(estado.meses).forEach(function (k) {
+        (estado.meses[k].movimientos || []).forEach(function (x) { if (x.id === movId) mv = x; });
+      });
+      if (!mv) { toast('Ese pago ya estaba resuelto.'); return; }
+      abrirModal('<h3>Pago registrado</h3><p class="sub">' + fmt(mv.monto) + ' en ' + escapeHtml(getCatNombre(mv.categoria)) + ' (' + escapeHtml(mv.nota || '') + ')</p>' +
+        '<label class="sub" for="notaAuto">' + (pedirNota ? '¿Qué compraste? (opcional)' : 'Nota') + '</label>' +
+        '<input type="text" id="notaAuto" maxlength="80" style="width:100%" placeholder="Ej: yerba y galletitas">' +
+        '<div class="modal-actions"><button class="btn btn-ghost" id="notaAutoNo">Dejar así</button><button class="btn" id="notaAutoSi">Guardar nota</button></div>');
+      document.getElementById('notaAutoNo').onclick = cerrarModal;
+      document.getElementById('notaAutoSi').onclick = function () {
+        var t = (document.getElementById('notaAuto').value || '').trim().slice(0, 80);
+        if (t) { mv.nota = (mv.nota ? mv.nota + ' · ' : '') + t; guardar(); render(false); toast('Nota guardada'); }
+        cerrarModal();
+      };
     });
   }
   function pendienteClick(e) {
@@ -1775,7 +1803,8 @@
       var cat = catSel ? catSel.value : null;
       if (p.tipo !== 'ingreso' && !CAT_MAP[cat]) { toast('Elegí una categoría.'); return; }
       var filaSel = it.querySelector('.pFila');
-      resolverPendiente(p, it, { categoria: cat, fila: filaSel && filaSel.value ? filaSel.value : null });
+      var notaIn = it.querySelector('.pNota');
+      resolverPendiente(p, it, { categoria: cat, fila: filaSel && filaSel.value ? filaSel.value : null, nota: notaIn ? notaIn.value.trim().slice(0, 80) : '' });
     }
   }
   function pendienteCambio(e) {
@@ -1829,7 +1858,7 @@
       } else {
         var previo = mesActivo;
         mesActivo = mk; // registrarCompra escribe en el mes que se está viendo
-        try { registrarCompra(destino.categoria, Number(p.monto), p.comercio || null, null, String(p.fecha), destino.fila ? { nombre: destino.fila } : null, extra); }
+        try { registrarCompra(destino.categoria, Number(p.monto), (p.comercio || '') + (destino.nota ? (p.comercio ? ' · ' : '') + destino.nota : '') || null, null, String(p.fecha), destino.fila ? { nombre: destino.fila } : null, extra); }
         finally { mesActivo = previo; }
       }
       guardar();
@@ -5051,8 +5080,25 @@
   // Atajos del manifest (mantener apretado el ícono de la app): ?accion=gasto
   // abre el modal de agregar gasto, ?accion=ingreso agrega una fila de ingreso
   // rápido, ?accion=chat abre el asistente.
+  function escucharAvisosSW() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      var d = e.data || {};
+      if (d.tipo !== 'abrir' || !d.url) return;
+      var q = new URLSearchParams(String(d.url).split('?')[1] || '');
+      if (q.get('pendiente')) abrirPendienteDesdeAviso(q.get('pendiente'), q.get('nota') === '1');
+    });
+  }
   function manejarAccesoDirecto() {
+    escucharAvisosSW();
     var params = new URLSearchParams(location.search);
+    var pend = params.get('pendiente');
+    if (pend) {
+      var pn = params.get('nota') === '1';
+      history.replaceState(null, '', location.pathname);
+      setTimeout(function () { abrirPendienteDesdeAviso(pend, pn); }, 1200);   // respiro para que termine el login
+      return;
+    }
     var accion = params.get('accion');
     if (!accion) return;
     history.replaceState(null, '', location.pathname); // que un refresh no repita la acción

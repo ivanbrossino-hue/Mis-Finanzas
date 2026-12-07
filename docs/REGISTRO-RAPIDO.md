@@ -252,3 +252,9 @@ vuelva a leer. Mercado Pago no informa el nombre del destinatario de una transfe
 la app aprende ese destinatario. Con `MP_AUTO=true` los gastos de destinatarios/comercios ya conocidos se
 registran solos (con Deshacer 10 min). `POST /gasto-rapido/mp-sync?simular=1` muestra qué haría sin escribir nada.
 Secretos: `MP_ACCESS_TOKEN`, `MP_EMAIL`, `CRON_SECRET` (+ `MP_AUTO`, `MP_DIAS`). SQL: `nube/15-mercadopago-sync.sql`.
+
+### Mercado Pago: seguridad y avisos
+- **Solo lectura por código**: `mpLeer()` solo hace `GET` a `/users/me` y `/v1/payments/search`, sin seguir redirecciones. No hay ninguna llamada que escriba o mueva dinero. (Mercado Pago no permite crear un Access Token "solo lectura": el límite lo pone este código, por eso el token vive únicamente como secreto de Supabase.)
+- El token nunca está en la base, en el repo ni en el navegador; solo en *Edge Functions → Secrets* (`MP_ACCESS_TOKEN`). Se valida el formato antes de usarlo. Interruptor de emergencia: `MP_ACTIVO=false`.
+- La cuenta de la otra persona se guarda como hash, no como número. Auditoría en `mp_sync_log` (sin montos ni nombres, 60 días). Los datos de la app van cifrados en tránsito (TLS) y en reposo (Supabase), con RLS por proyecto.
+- **Avisos push** por cada pago nuevo: si no conoce el comercio pregunta la categoría; si ya lo conoce y está `MP_AUTO=true`, lo registra y pregunta si querés agregar una nota; si no, pide confirmar con la categoría sugerida. Requiere las claves VAPID ya configuradas. En iPhone funciona con la PWA instalada; el APK de Android no recibe Web Push.

@@ -40,3 +40,16 @@ select cron.schedule(
 -- Para pausarlo:  select cron.unschedule('mercadopago-sync-mis-finanzas');
 -- Para ver qué pasó en las últimas corridas:
 --   select status_code, content, created from net._http_response order by created desc limit 5;
+
+-- Registro de auditoría de la sincronización (solo lo ve el servidor; sin montos ni nombres)
+create table if not exists public.mp_sync_log (
+  id bigint generated always as identity primary key,
+  proyecto_id uuid,
+  resultado text not null,
+  datos jsonb not null default '{}'::jsonb,
+  creado_en timestamptz not null default now()
+);
+alter table public.mp_sync_log enable row level security;   -- sin policies: solo service_role
+revoke all on public.mp_sync_log from anon, authenticated;
+-- Se limpia solo: guarda 60 días
+select cron.schedule('mp-sync-log-limpieza', '17 4 * * *', $$delete from public.mp_sync_log where creado_en < now() - interval '60 days'$$);
