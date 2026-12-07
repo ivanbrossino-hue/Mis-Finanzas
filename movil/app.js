@@ -1748,7 +1748,7 @@
           var opcCat = CATEGORIAS.map(function (c) {
             return '<option value="' + c.id + '"' + (c.id === p.categoria_sugerida ? ' selected' : '') + '>' + c.icon + '  ' + escapeHtml(getCatNombre(c.id)) + '</option>';
           }).join('');
-          var origen = p.origen === 'android-notif' ? 'Android' : p.origen === 'ios-comprobante' ? 'iPhone · comprobante' : 'Atajo';
+          var origen = p.origen === 'android-notif' ? 'Android' : p.origen === 'mercadopago' ? 'Mercado Pago' : p.origen === 'ios-comprobante' ? 'iPhone · comprobante' : 'Atajo';
           return '<div class="pend-item" data-pid="' + escapeAttr(p.id) + '" data-mes="' + escapeAttr(mk) + '">' +
             '<div class="pend-top"><div class="grow"><div class="rt">' + escapeHtml(p.comercio || (esIng ? 'Ingreso' : 'Pago sin nombre')) + '</div>' +
             '<div class="rs">' + fechaCortaApp(String(p.fecha)) + ' · ' + origen + (p.confianza != null && Number(p.confianza) >= 0.7 ? ' · comercio conocido' : '') + '</div></div>' +
@@ -1822,7 +1822,7 @@
         else { fallo('El mes ' + mesKeyLabel(mk) + ' no está creado en la app: creálo primero.'); return; }
       }
       var m = estado.meses[mk];
-      var extra = { id: movId, origen: p.origen === 'android-notif' ? 'detector-android' : 'atajo-ios', dispositivo: p.origen === 'android-notif' ? 'Android' : 'iPhone', creadoEn: new Date().toISOString() };
+      var extra = { id: movId, origen: p.origen === 'android-notif' ? 'detector-android' : p.origen === 'mercadopago' ? 'mercadopago' : 'atajo-ios', dispositivo: p.origen === 'android-notif' ? 'Android' : p.origen === 'mercadopago' ? 'Mercado Pago' : 'iPhone', creadoEn: new Date().toISOString() };
       if (p.tipo === 'ingreso') {
         if (!m.ingresos) m.ingresos = [];
         m.ingresos.push({ id: movId, nombre: p.comercio || 'Ingreso', monto: Number(p.monto), origen: extra.origen, dispositivo: extra.dispositivo, creadoEn: extra.creadoEn });

@@ -238,3 +238,17 @@ En este orden. No generes tokens antes del paso **e**. Cada paso con deploy o me
 - [ ] Una app vieja (anterior a la v44) que quede abierta en algún celular vuelve a guardar "a ciegas": después de volver atrás, abrirla dos veces en cada celular.
 
 **Opcional, más adelante:** SQL 13 (sección 7). No hace falta para nada de lo anterior.
+
+
+## Mercado Pago por API (sin depender de las notificaciones)
+
+`POST /gasto-rapido/mp-sync` (solo cron, header `x-cron-secret`) consulta `GET /v1/payments/search` de la cuenta de
+Mercado Pago (Access Token de producción de una aplicación propia) cada 10 minutos y deja una propuesta por cada
+pago aprobado: **pagaste vos** (`payer_id` = tu cuenta: transferencias, QR, pagos) → gasto; **te pagaron**
+(`collector_id` = tu cuenta) → ingreso. Se ignoran las recargas desde el banco (`account_fund`), lo rechazado y
+lo reembolsado. Un pago = una propuesta para siempre (huella = sha256 del id de pago): no duplica aunque se
+vuelva a leer. Mercado Pago no informa el nombre del destinatario de una transferencia: la propuesta se llama
+"Transferencia enviada ·1234" (últimos 4 dígitos de la cuenta destino) y, cuando la confirmás con una categoría,
+la app aprende ese destinatario. Con `MP_AUTO=true` los gastos de destinatarios/comercios ya conocidos se
+registran solos (con Deshacer 10 min). `POST /gasto-rapido/mp-sync?simular=1` muestra qué haría sin escribir nada.
+Secretos: `MP_ACCESS_TOKEN`, `MP_EMAIL`, `CRON_SECRET` (+ `MP_AUTO`, `MP_DIAS`). SQL: `nube/15-mercadopago-sync.sql`.

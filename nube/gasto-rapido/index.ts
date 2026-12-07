@@ -10,6 +10,7 @@
 //  POST /propuesta/:id/confirmar     {categoria?, concepto?, monto?}  registra la propuesta
 //  POST /propuesta/:id/ignorar
 //  POST /deshacer                    {id}  revierte un registro hecho por este mecanismo (menos de 10 minutos)
+//  POST /mp-sync                     (solo cron, header x-cron-secret) lee los últimos pagos de Mercado Pago y deja propuestas; ver nube/15-mercadopago-sync.sql
 //
 //  ⚠ Se deploya con verify_jwt APAGADO (el atajo no tiene un JWT de Supabase). La seguridad la da el token:
 //    solo se guarda su hash SHA-256, se compara en tiempo constante, se puede revocar, tiene alcance
@@ -20,6 +21,7 @@
 //
 //  Secretos (Deno.env.get): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (los pone Supabase), ANTHROPIC_API_KEY,
 //  PARSER_MODEL (opcional, por defecto claude-haiku-5-5).
+//  Mercado Pago (/mp-sync): MP_ACCESS_TOKEN, MP_EMAIL (tu mail de la app), CRON_SECRET; opcionales MP_AUTO=true (registra solo lo que ya conoce) y MP_DIAS (1 a 7, por defecto 2).
 // ============================================================
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -43,7 +45,7 @@ const CATEGORIAS: Record<string, string> = {
 const ACC_NOMBRE: Record<string, string> = { alimentacion: "Supermercado / almacén" };
 const nombreAcumulador = (cat: string) => ACC_NOMBRE[cat] || "Compras";
 
-const ORIGEN_MOV: Record<string, string> = { "android-notif": "detector-android", "ios-comprobante": "atajo-ios", manual: "atajo-ios" };
+const ORIGEN_MOV: Record<string, string> = { "android-notif": "detector-android", "ios-comprobante": "atajo-ios", manual: "atajo-ios", mercadopago: "mercadopago" };
 const ORIGENES_PROPUESTA = ["android-notif", "ios-comprobante", "manual"];
 const ORIGENES_AUTOMATICOS = ["android-notif", "ios-comprobante"];
 
@@ -532,7 +534,118 @@ async function guardarPendiente(s: Sesion, p: Record<string, unknown>, aleatoria
   return { fila: (await r.json())[0], duplicado: false };
 }
 
+// ------------------------------------------------------------ Mercado Pago: leer los pagos de la cuenta (cron)
+// Qué es un gasto o un ingreso para ESTA cuenta. Pura: se prueba sin red.
+// payer_id = yo  -> pagué yo (gasto);  collector_id = yo -> me pagaron (ingreso).
+// "account_fund" (recargas desde el banco / Debin) es plata propia que cambia de lugar: no cuenta.
+interface PagoMP { id: string; tipo: "gasto" | "ingreso"; monto: number; comercio: string; comercioNorm: string; fecha: string }
+function clasificarPagoMP(p: any, yo: string): PagoMP | null {
+  if (!p || p.status !== "approved") return null;
+  const op = String(p.operation_type || "");
+  if (op !== "money_transfer" && op !== "regular_payment") return null;
+  const pagador = String(p.payer_id ?? p.payer?.id ?? "");
+  const cobrador = String(p.collector_id ?? p.collector?.id ?? "");
+  if (!pagador && !cobrador) return null;
+  if (pagador === cobrador) return null;
+  const td = p.transaction_details || {};
+  const reembolsado = Number(p.transaction_amount_refunded) || 0;
+  let tipo: "gasto" | "ingreso", monto: number, otro: string;
+  if (pagador === yo) {
+    tipo = "gasto"; otro = cobrador;
+    monto = (Number(td.total_paid_amount) || Number(p.transaction_amount) || 0) - reembolsado;
+  } else if (cobrador === yo) {
+    tipo = "ingreso"; otro = pagador;
+    monto = (Number(td.net_received_amount) || Number(p.transaction_amount) || 0) - reembolsado;
+  } else return null;
+  monto = redondear(monto);
+  if (!(monto > 0) || monto > 1_000_000_000) return null;
+  const fechaTxt = String(p.date_approved || p.date_created || "").slice(0, 10);   // fecha tal cual la muestra Mercado Pago (hora de Argentina)
+  const fecha = fechaValida(fechaTxt) ? fechaTxt : hoyAR();
+  let desc = limpiarTexto(p.description, 60).replace(/^producto de\s+/i, "");
+  const generica = !desc || /^(varios|producto|pago|transferencia|payment|bank transfer)$/i.test(desc);
+  const cola = otro ? " ·" + otro.slice(-4) : "";
+  const comercio = !generica ? desc
+    : tipo === "ingreso" ? "Transferencia recibida" + cola
+    : op === "regular_payment" ? "Pago con Mercado Pago" + cola : "Transferencia enviada" + cola;
+  const comercioNorm = !generica ? normalizar(desc) : normalizar("mp " + (otro || "x"));
+  return { id: String(p.id), tipo, monto, comercio, comercioNorm, fecha: fecha > hoyAR() ? hoyAR() : fecha };
+}
+
+async function sincronizarMercadoPago(req: Request): Promise<Response> {
+  const CRON_SECRET = (Deno.env.get("CRON_SECRET") ?? "").trim();
+  const MP_TOKEN = (Deno.env.get("MP_ACCESS_TOKEN") ?? "").replace(/["'\s]/g, "");
+  const MP_EMAIL = (Deno.env.get("MP_EMAIL") ?? "").trim().toLowerCase();
+  const MP_AUTO = (Deno.env.get("MP_AUTO") ?? "").trim().toLowerCase() === "true";
+  const MP_DIAS = Math.min(Math.max(Math.floor(Number(Deno.env.get("MP_DIAS")) || 2), 1), 7);
+  if (!CRON_SECRET || !MP_TOKEN || !MP_EMAIL) throw new ErrorApi(500, "falta_configuracion", "Faltan secretos: CRON_SECRET, MP_ACCESS_TOKEN y MP_EMAIL");
+  if (!iguales(req.headers.get("x-cron-secret") ?? "", CRON_SECRET)) throw new ErrorApi(401, "token_invalido", "No autorizado");
+  const simular = new URL(req.url).searchParams.get("simular") === "1";    // solo muestra qué haría: no escribe nada
+
+  // A quién pertenece: el proyecto donde ese mail es dueño o editor
+  const m = await rest(`miembros?email=eq.${encodeURIComponent(MP_EMAIL)}&estado=eq.aceptado&rol=in.(dueno,editor)&select=user_id,proyecto_id&limit=1`);
+  const miembro = m.ok ? (await m.json())[0] : null;
+  if (!miembro) throw new ErrorApi(404, "proyecto_inexistente", "No encontré un proyecto para ese MP_EMAIL");
+  const s: Sesion = { tokenId: "", userId: miembro.user_id, proyectoId: miembro.proyecto_id, alcance: "detector", dispositivo: "Mercado Pago", etiqueta: "mercadopago" };
+
+  const hdr = { Authorization: `Bearer ${MP_TOKEN}`, Accept: "application/json" };
+  const rMe = await fetch("https://api.mercadopago.com/users/me", { headers: hdr, signal: AbortSignal.timeout(20_000) });
+  if (!rMe.ok) throw new ErrorApi(502, "no_pude_leer", `Mercado Pago respondió ${rMe.status} al identificar la cuenta (¿el Access Token es válido?)`);
+  const yo = String((await rMe.json()).id ?? "");
+  if (!yo) throw new ErrorApi(502, "no_pude_leer", "Mercado Pago no devolvió el id de la cuenta");
+  const url = "https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&range=date_created" +
+    `&begin_date=NOW-${MP_DIAS}DAYS&end_date=NOW&limit=50`;
+  const rPag = await fetch(url, { headers: hdr, signal: AbortSignal.timeout(25_000) });
+  if (!rPag.ok) throw new ErrorApi(502, "no_pude_leer", `Mercado Pago respondió ${rPag.status} al buscar pagos`);
+  const pagos: PagoMP[] = ((await rPag.json()).results || []).map((p: any) => clasificarPagoMP(p, yo)).filter(Boolean).reverse();   // del más viejo al más nuevo
+
+  const resumen = { revisados: pagos.length, nuevos: 0, auto_registrados: 0, pendientes: 0, ya_estaban: 0, simulado: simular };
+  const detalle: Record<string, unknown>[] = [];
+  const mapa = await mapaComercios(s.proyectoId);
+  for (const pg of pagos) {
+    const huella = await sha256Hex(`mp|${s.proyectoId}|${pg.id}`);   // un pago de Mercado Pago = una sola propuesta, para siempre
+    const ya = await rest(`movimientos_pendientes?proyecto_id=eq.${s.proyectoId}&huella=eq.${huella}&select=id`);
+    if (ya.ok && (await ya.json()).length) { resumen.ya_estaban++; continue; }
+    const conocido = pg.tipo === "gasto" ? mapa[pg.comercioNorm] : null;
+    const auto = MP_AUTO && !!conocido;
+    detalle.push({ tipo: pg.tipo, monto: pg.monto, fecha: pg.fecha, comercio: pg.comercio, conocido: !!conocido, auto });
+    if (simular) { resumen.nuevos++; continue; }
+    const ins = await rest("movimientos_pendientes", {
+      method: "POST", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({
+        proyecto_id: s.proyectoId, creado_por: s.userId, token_id: null, huella, origen: "mercadopago", tipo: pg.tipo, monto: pg.monto,
+        comercio: pg.comercio, comercio_norm: pg.comercioNorm, fecha: pg.fecha,
+        categoria_sugerida: conocido ? conocido.categoria : null, fila_sugerida: conocido ? conocido.concepto : null,
+        confianza: conocido ? Math.min(0.95, 0.7 + 0.05 * conocido.veces) : 0.2,
+      }),
+    });
+    if (ins.status === 409) { resumen.ya_estaban++; continue; }
+    if (!ins.ok) { console.error("mp-sync: no se pudo guardar una propuesta", ins.status); throw new ErrorApi(502, "no_pude_guardar"); }
+    const fila = (await ins.json())[0];
+    resumen.nuevos++;
+    if (!auto || !conocido) { resumen.pendientes++; continue; }
+    // Comercio ya conocido y MP_AUTO activo: se registra sola (con "Deshacer" disponible en la app durante 10 minutos)
+    try {
+      const movId = "rp_" + fila.id;
+      await mutarProyecto(s.proyectoId, s.etiqueta, (data) => {
+        const categoria = resolverCategoria(data, conocido.categoria);
+        const r = aplicarGasto(data, { categoria, concepto: conocido.concepto, monto: pg.monto, nota: pg.comercio, fecha: pg.fecha, movId, origen: "mercadopago", dispositivo: "Mercado Pago" });
+        return { data: r.data, resultado: r.resultado, sinCambios: r.repetido };
+      });
+      await marcarPropuesta(fila.id, {
+        estado: "auto_registrado", categoria_final: conocido.categoria, fila_final: conocido.concepto, movimiento_id: movId,
+        resuelto_en: new Date().toISOString(), resuelto_por: s.userId,
+      });
+      resumen.auto_registrados++;
+    } catch (e) {
+      console.error("mp-sync: no se pudo registrar sola una propuesta", (e as Error)?.name);   // queda pendiente en la app
+      resumen.pendientes++;
+    }
+  }
+  return json({ ok: true, ...resumen, ...(simular ? { detalle } : {}) });
+}
+
 async function manejar(req: Request, ruta: string[]): Promise<Response> {
+  if (req.method === "POST" && ruta[0] === "mp-sync" && !ruta[1]) return await sincronizarMercadoPago(req);   // cron: se autentica con x-cron-secret
   const s = await autenticar(req);
   const [a, b, c] = ruta;
   let accion = "";
