@@ -615,7 +615,7 @@ async function avisarPagoMP(proyectoId: string, titulo: string, cuerpo: string, 
 const pesos = (n: number) => "$" + Math.round(n).toLocaleString("es-AR");
 
 async function sincronizarMercadoPago(req: Request): Promise<Response> {
-  const CRON_SECRET = (Deno.env.get("CRON_SECRET") ?? "").trim();
+  const CRON_SECRET = (Deno.env.get("MP_CRON_SECRET") ?? Deno.env.get("CRON_SECRET") ?? "").trim();   // MP_CRON_SECRET propio (si existe) para no depender del secreto del resumen semanal
   const MP_TOKEN = (Deno.env.get("MP_ACCESS_TOKEN") ?? "").replace(/["'\s]/g, "");
   const MP_ACTIVO = (Deno.env.get("MP_ACTIVO") ?? "true").trim().toLowerCase() !== "false";   // interruptor de emergencia: MP_ACTIVO=false corta todo
   const MP_EMAIL = (Deno.env.get("MP_EMAIL") ?? "").trim().toLowerCase();

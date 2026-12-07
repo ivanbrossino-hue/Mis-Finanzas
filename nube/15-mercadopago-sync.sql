@@ -12,7 +12,7 @@
 --       MP_EMAIL         tu mail de la app (el de tu cuenta de Google)
 --       CRON_SECRET      una palabra secreta larga (la misma que usás en resumen-semanal, si ya la tenés)
 --     Opcionales: MP_AUTO=true (registra solo lo que ya conoce), MP_DIAS=2 (cuántos días mira hacia atrás, de 1 a 7).
---  3. Reemplazá 'REEMPLAZAR_CON_EL_MISMO_CRON_SECRET' por esa misma palabra.
+--  3. Reemplazá 'REEMPLAZAR_CON_MP_CRON_SECRET' por esa misma palabra.
 -- ============================================================
 
 -- 1) La app ya sabe mostrar el origen 'mercadopago': hay que permitirlo en la tabla
@@ -31,7 +31,7 @@ select cron.schedule(
   $$
   select net.http_post(
     url := 'https://iivjrpfkwkxgxzgyzrvq.supabase.co/functions/v1/gasto-rapido/mp-sync',
-    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'REEMPLAZAR_CON_EL_MISMO_CRON_SECRET'),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'REEMPLAZAR_CON_MP_CRON_SECRET'),
     body := '{}'::jsonb
   );
   $$
