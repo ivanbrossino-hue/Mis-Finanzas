@@ -1,8 +1,15 @@
 /* ===========================================================
-   Mis Finanzas — Asistente (pantalla de voz, elegir voz y reproductor)
-   Capa visual y de audio sobre el chat que ya vive en app.js: no guarda
-   datos ni toca la sincronización. Habla con app.js a través de
-   window.MisFinanzas (puente mínimo) y le ofrece window.MFAsis.
+   Mis Finanzas AI — Conversación por voz (pantalla inmersiva, reproductor y elección de voz)
+   Capa de voz sobre el chat que ya vive en app.js: no guarda datos ni toca la sincronización.
+   Habla con app.js a través de window.MisFinanzas y le ofrece window.MFAsis.
+   El audio SOLO suena acá (o con el botón "Escuchar" de una respuesta): el chat de texto es silencioso.
+
+   Estados del avatar (cada uno sale de un evento real, nada es un temporizador falso):
+     listening  el reconocimiento de voz está escuchando          thinking  se mandó el mensaje y falta la respuesta
+     speaking   está sonando el audio de la respuesta             muted     el micrófono está silenciado
+     idle       nada de lo anterior
+   La transcripción comparte la conversación del chat (mismo historial y misma sesión): abrirla o cerrarla
+   no corta el audio ni la escucha.
    =========================================================== */
 (function () {
   'use strict';
@@ -11,6 +18,8 @@
 
   function $(id) { return document.getElementById(id); }
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var MD = window.MFMarkdown;
+  var reducirMov = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   var VOCES = {
     '1': { titulo: 'Voz 1 · Mujer', desc: 'Cálida y clara, con acento porteño', nombre: 'Voz 1' },
@@ -18,79 +27,118 @@
   };
   var FRASE_MUESTRA = 'Hola, soy tu asistente. Contame qué gastaste y lo anoto.';
 
-  // ---------- Estado real (no hay temporizadores falsos) ----------
+  // ---------- Estado real ----------
   var vistaActual = null;       // 'voz' | 'elegir' | 'chat' | null (cerrado)
   var vistaAntesDeElegir = 'voz';
+  var sesionVoz = false;        // la conversación por voz está activa (escucha sola después de cada respuesta)
+  var silenciado = false;       // el usuario cortó el micrófono
   var micActivo = false;        // reconocimiento de voz escuchando de verdad
   var esperandoIA = false;      // se mandó el mensaje y todavía no llegó la respuesta
   var hablando = false;         // está sonando audio (respuesta)
-  var hablandoMuestra = false;  // está sonando la muestra en "Elige una voz"
+  var hablandoMuestra = false;  // está sonando la muestra en "Elegí una voz"
   var vozElegidaPreview = MF.getVoz();
   var reconocimiento = null;
-  var textoFinal = '';
-  var textoParcial = '';
+  var textoFinal = '', textoParcial = '';
+  var sinHabla = 0;             // veces seguidas que escuchó y nadie habló
+  var aviso = null;             // mensaje puntual (error, aviso) hasta el próximo cambio real
+  var textoIAVivo = '';         // lo que la IA va escribiendo (para la leyenda y la transcripción)
+  var medidorMic = null;        // { nivel(), cerrar() } mientras se escucha o se vigila una interrupción
+  var avatar = null, avatarPick = null;
 
-  function estadoOrbe() {
-    if (hablando) return 'hablando';
-    if (micActivo || esperandoIA) return 'escuchando';
+  function estadoAvatar() {
+    if (hablando) return 'speaking';
+    if (esperandoIA) return 'thinking';
+    if (micActivo) return 'listening';
+    if (silenciado) return 'muted';
     return 'idle';
   }
 
-  function aplicarClasesOrbe(btn, estado, voz) {
-    if (!btn) return;
-    btn.classList.remove('idle', 'escuchando', 'hablando', 'v1', 'v2');
-    btn.classList.add(estado, 'v' + voz);
-  }
-
   function refrescarOrbe() {
-    var est = estadoOrbe();
-    aplicarClasesOrbe($('orbBtn'), est, MF.getVoz());
-    aplicarClasesOrbe($('orbPickBtn'), hablandoMuestra ? 'hablando' : 'idle', vozElegidaPreview);
-    var mic = $('vMicBtn'); if (mic) { mic.classList.toggle('on', micActivo); mic.setAttribute('aria-pressed', micActivo ? 'true' : 'false'); }
+    var est = estadoAvatar();
+    if (avatar) { avatar.estado(est); avatar.voz(MF.getVoz()); }
+    if (avatarPick) { avatarPick.estado(hablandoMuestra ? 'speaking' : 'idle'); avatarPick.voz(vozElegidaPreview); }
+    var conv = $('vConv');
+    if (conv) { conv.classList.toggle('es-mute', silenciado); conv.setAttribute('data-estado', est); }
+    var pasos = $('vSteps');
+    if (pasos) Array.prototype.forEach.call(pasos.children, function (s) { s.classList.toggle('on', s.getAttribute('data-s') === est); });
+    var mic = $('vMicBtn');
+    if (mic) {
+      mic.classList.toggle('off', silenciado);
+      mic.setAttribute('aria-pressed', silenciado ? 'true' : 'false');
+      mic.setAttribute('aria-label', silenciado ? 'Activar el micrófono' : 'Silenciar el micrófono');
+      mic.innerHTML = silenciado ? ICO.micOff : ICO.mic;
+    }
     var st = $('orbStatus');
     if (st) {
-      if (hablando) st.textContent = 'Hablando… tocá el círculo para que se calle';
-      else if (micActivo) st.textContent = 'Te escucho…';
-      else if (esperandoIA) st.textContent = 'Pensando…';
-      else if (!st.getAttribute('data-fijo')) st.textContent = SR ? 'Tocá el círculo o el micrófono para hablar' : 'Este navegador no permite dictado: escribile al asistente';
+      var t;
+      if (aviso) t = aviso;
+      else if (est === 'speaking') t = 'Hablando…';
+      else if (est === 'thinking') t = 'Pensando…';
+      else if (est === 'listening') t = 'Te escucho…';
+      else if (silenciado) t = 'Micrófono silenciado';
+      else t = SR ? 'Tocá el círculo para hablar' : 'Este navegador no permite dictado: escribile al asistente';
+      if (st.textContent !== t) st.textContent = t;
     }
+    var leyenda = $('orbText');
+    if (leyenda) {
+      var l = est === 'listening' ? (textoFinal + ' ' + textoParcial).trim() : (est === 'speaking' || est === 'thinking') ? (est === 'speaking' ? textoIAVivo : leyendaUsuario) : '';
+      if (est === 'idle' && !aviso && leyendaUsuario) l = leyendaUsuario;
+      leyenda.textContent = l || '';
+      leyenda.classList.toggle('vacio', !l);
+    }
+    var det = $('vTecladoBtn'); if (det) det.style.display = '';
   }
-  function fijarEstado(texto) { // mensaje puntual (error, aviso) hasta el próximo cambio real
-    var st = $('orbStatus');
-    if (!st) return;
-    if (texto) { st.setAttribute('data-fijo', '1'); st.textContent = texto; }
-    else st.removeAttribute('data-fijo');
-  }
-  function mostrarTextoVoz(t) { var el = $('orbText'); if (el) el.textContent = t || ''; }
+  var leyendaUsuario = '';
+  function fijarAviso(texto) { aviso = texto || null; refrescarOrbe(); }
+
+  var ICO = {
+    mic: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/></svg>',
+    micOff: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3M3 3l18 18"/></svg>'
+  };
 
   // ---------- Vistas ----------
   function mostrarVista(v) {
+    var anterior = vistaActual;
     vistaActual = v;
     var back = $('chatBack');
     $('vConv').classList.toggle('on', v === 'voz');
     $('vElegir').classList.toggle('on', v === 'elegir');
     $('chatPanel').classList.toggle('on', v === 'chat');
     back.classList.toggle('modo-chat', v === 'chat');
-    if (v !== 'voz' && micActivo) detenerMic(true);
-    if (v === 'voz') { fijarEstado(null); refrescarOrbe(); setTimeout(function () { var o = $('orbBtn'); if (o) o.focus(); }, 60); }
+    if (v !== 'voz') { cerrarTranscripcion(true); if (micActivo) detenerMic(true); cerrarMedidor(); }
+    if (v === 'voz') {
+      aviso = null; leyendaUsuario = '';
+      refrescarOrbe();
+      setTimeout(function () { var o = $('orbBtn'); if (o) o.focus({ preventScroll: true }); }, 60);
+    }
     if (v === 'elegir') { vozElegidaPreview = MF.getVoz(); pintarSelector(); }
-    if (v === 'chat') setTimeout(function () { var i = $('chatInput'); if (i) i.focus(); }, 150);
+    if (v === 'chat' && window.MFChatUI) MFChatUI.alMostrar();
+    if (anterior === 'chat' && v !== 'chat' && window.MFChatUI) MFChatUI.alOcultar();
   }
+
+  // ---------- Medidor del micrófono (volumen real, cuando el navegador deja usar el micrófono dos veces) ----------
+  function abrirMedidor() {
+    if (medidorMic || !window.MFAudio || !MFAudio.puedeCompartirMic()) return Promise.resolve(null);
+    return MFAudio.abrirMic().then(function (m) {
+      if (medidorMic || (!micActivo && !hablando) || vistaActual !== 'voz') { m.cerrar(); return null; }
+      medidorMic = m; return m;
+    }, function () { return null; });
+  }
+  function cerrarMedidor() { if (medidorMic) { medidorMic.cerrar(); medidorMic = null; } }
 
   // ---------- Reconocimiento de voz ----------
   function iniciarMic() {
     if (!SR) { MF.toast('Tu navegador no permite dictado por voz.'); mostrarVista('chat'); return; }
-    if (micActivo || esperandoIA || MF.estaEnviando()) return;
+    if (micActivo || esperandoIA || MF.estaEnviando() || silenciado) return;
     cancelarAudio();
     desbloquearAudio();
-    textoFinal = ''; textoParcial = '';
-    mostrarTextoVoz('');
-    fijarEstado(null);
+    textoFinal = ''; textoParcial = ''; leyendaUsuario = '';
+    aviso = null;
     var rec = new SR();
     rec.lang = 'es-AR';
     rec.interimResults = true;
     rec.continuous = false;
-    rec.onstart = function () { micActivo = true; refrescarOrbe(); };
+    rec.onstart = function () { micActivo = true; refrescarOrbe(); abrirMedidor(); };
     rec.onresult = function (e) {
       var fin = '', parc = '';
       for (var i = 0; i < e.results.length; i++) {
@@ -98,22 +146,32 @@
         else parc += e.results[i][0].transcript;
       }
       textoFinal = fin; textoParcial = parc;
-      mostrarTextoVoz((fin + ' ' + parc).trim());
+      if (avatar) avatar.pulso(0.65);   // actividad real de voz: el avatar reacciona aunque no haya medidor de volumen
+      sinHabla = 0;
+      refrescarOrbe(); pintarTranscripcion();
     };
     rec.onerror = function (e) {
       var err = e && e.error;
-      if (err === 'not-allowed' || err === 'service-not-allowed') fijarEstado('Permitime usar el micrófono para poder escucharte.');
-      else if (err === 'no-speech') fijarEstado('No te escuché. Probá de nuevo.');
-      else if (err === 'audio-capture') fijarEstado('No encuentro un micrófono.');
-      else if (err && err !== 'aborted') fijarEstado('No pude escucharte (' + err + ').');
+      if (err === 'not-allowed' || err === 'service-not-allowed') { sesionVoz = false; fijarAviso('Permitime usar el micrófono para poder escucharte.'); }
+      else if (err === 'no-speech') { sinHabla++; }
+      else if (err === 'audio-capture') { sesionVoz = false; fijarAviso('No encuentro un micrófono.'); }
+      else if (err && err !== 'aborted') fijarAviso('No pude escucharte (' + err + ').');
     };
     rec.onend = function () {
       micActivo = false;
       reconocimiento = null;
+      cerrarMedidor();
       var dicho = (textoFinal || textoParcial).trim();
       textoFinal = ''; textoParcial = '';
       if (dicho && vistaActual === 'voz') enviarDictado(dicho);
-      else refrescarOrbe();
+      else {
+        refrescarOrbe();
+        // Nadie habló: se vuelve a escuchar un par de veces y después se espera un toque (no queda escuchando para siempre)
+        if (sesionVoz && vistaActual === 'voz' && !silenciado && !aviso) {
+          if (sinHabla >= 2) { sinHabla = 0; fijarAviso('No te escuché. Tocá el círculo para seguir.'); }
+          else setTimeout(function () { if (sesionVoz && vistaActual === 'voz' && !micActivo && !hablando && !MF.estaEnviando()) iniciarMic(); }, 350);
+        }
+      }
     };
     reconocimiento = rec;
     try { rec.start(); } catch (e) { reconocimiento = null; micActivo = false; refrescarOrbe(); }
@@ -122,20 +180,22 @@
   // descartar = true cuando se cierra la vista: no se manda lo que se alcanzó a decir
   function detenerMic(descartar) {
     if (!reconocimiento) return;
-    if (descartar) { textoFinal = ''; textoParcial = ''; try { reconocimiento.abort(); } catch (e) {} }
+    if (descartar) { textoFinal = ''; textoParcial = ''; try { reconocimiento.onend = null; reconocimiento.abort(); } catch (e) {} reconocimiento = null; micActivo = false; cerrarMedidor(); refrescarOrbe(); }
     else { try { reconocimiento.stop(); } catch (e) {} }
   }
 
   function enviarDictado(texto) {
-    esperandoIA = true;
+    esperandoIA = true; leyendaUsuario = texto; textoIAVivo = '';
     refrescarOrbe();
     MF.enviarMensaje(texto, function (textoIA) {
       esperandoIA = false;
-      if (textoIA === null) { fijarEstado('No pude responder ahora, intentá de nuevo en un rato.'); mostrarTextoVoz(''); }
-      else mostrarTextoVoz(textoIA); // queda a la vista aunque la lectura en voz alta esté apagada
+      if (textoIA === null) { if (!cortadoPorUsuario && vistaActual === 'voz' && sesionVoz) fijarAviso('No pude responder. Tocá el círculo para probar de nuevo.'); cortadoPorUsuario = false; }
       refrescarOrbe();
+      // Conversación continua: al terminar de hablar, vuelve a escuchar sola (salvo que esté silenciada o se haya cortado)
+      if (textoIA !== null && sesionVoz && vistaActual === 'voz' && !silenciado) setTimeout(function () { if (sesionVoz && vistaActual === 'voz' && !micActivo && !hablando && !MF.estaEnviando()) iniciarMic(); }, 400);
     }, { modo: 'voz' });
   }
+
 
   // ---------- Reproductor: frases en cola, ElevenLabs con respaldo del navegador ----------
   var ticket = 0;           // sube cada vez que se corta el audio: lo que quedó en cola se descarta
@@ -160,14 +220,7 @@
       var p = audioEl.play();
       if (p && p.catch) p.catch(function () {});
     } catch (e) {}
-    try {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) {
-        var ctx = new AC();
-        if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
-        window.MFAudioCtx = ctx;
-      }
-    } catch (e) {}
+    if (window.MFAudio) { MFAudio.contexto(); MFAudio.reanudar(); }
   }
   ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) {
     document.addEventListener(ev, function once() { desbloquearAudio(); document.removeEventListener(ev, once, true); }, true);
@@ -297,8 +350,10 @@
       var u = new SpeechSynthesisUtterance(frase);
       u.lang = 'es-AR';
       if (sel.voz) { u.voice = sel.voz; u.lang = sel.voz.lang; }
-      u.pitch = sel.pitch; u.rate = vozId === '2' ? 0.97 : 1;
+      u.pitch = sel.pitch; u.rate = (vozId === '2' ? 0.97 : 1) * (MF.prefs().velocidad || 1);
       u.onstart = alEmpezar;
+      // sin audio medible (voz del navegador): cada palabra dicha es un evento real que mueve al avatar
+      u.onboundary = function () { if (avatar && vistaActual === 'voz') avatar.pulso(0.8); if (avatarPick && hablandoMuestra) avatarPick.pulso(0.8); };
       u.onend = resolve; u.onerror = resolve;
       window.speechSynthesis.speak(u);
     });
@@ -367,6 +422,12 @@
       audioEl = audioEl || new Audio();
       var url = URL.createObjectURL(blob);
       function limpiar() { audioEl.onplaying = audioEl.onended = audioEl.onerror = null; URL.revokeObjectURL(url); }
+      audioEl.playbackRate = MF.prefs().velocidad || 1;
+      if (window.MFAudio) {
+        MFAudio.reanudar();
+        var c = MFAudio.contexto();
+        if (c && c.state === 'running') MFAudio.conectarSalida(audioEl);   // mide el volumen de la voz para animar al avatar
+      }
       audioEl.onplaying = function () { audioEl.onplaying = null; alEmpezar(); };
       audioEl.onended = function () { limpiar(); resolve(); };
       audioEl.onerror = function () { limpiar(); reject({ codigo: 'audio' }); };
@@ -467,14 +528,14 @@
   //  iniciar()          -> abre una sesión para ir sumando frases a medida que llegan (conversación fluida)
   MF.registrarVoz({
     hablar: function (texto, alTerminar) {
-      reproducir(texto, MF.getVoz(), function () { esperandoIA = false; hablando = true; refrescarOrbe(); }, function () {
+      reproducir(texto, MF.getVoz(), function () { esperandoIA = false; hablando = true; refrescarOrbe(); vigilarInterrupcion(); }, function () {
         esperandoIA = false; hablando = false; refrescarOrbe();
         if (alTerminar) alTerminar();
       });
       refrescarOrbe();
     },
     iniciar: function () {
-      var cola = crearCola(MF.getVoz(), function () { esperandoIA = false; hablando = true; refrescarOrbe(); });
+      var cola = crearCola(MF.getVoz(), function () { esperandoIA = false; hablando = true; refrescarOrbe(); vigilarInterrupcion(); });
       return {
         agregar: cola.agregar,
         terminar: function (alTerminar) {
@@ -488,13 +549,128 @@
     cancelar: cancelarAudio
   });
 
+  function aplicarVelocidad() { if (audioEl) { try { audioEl.playbackRate = MF.prefs().velocidad || 1; } catch (e) {} } }
+
+  // ---------- Interrumpir hablando ----------
+  // Mientras suena la respuesta se vigila el micrófono (con cancelación de eco). Si alguien habla encima de forma
+  // sostenida —por sobre lo que se "cuela" del parlante— se corta el audio y se pasa a escuchar. Sin auriculares puede
+  // haber falsos cortes: por eso se puede apagar en Configuración. Siempre se puede tocar el círculo para interrumpir.
+  var vigilando = false, cortadoPorUsuario = false;
+  function interrumpir() {
+    cortadoPorUsuario = true;
+    cancelarAudio();
+    if (MF.estaEnviando()) MF.detener();
+    esperandoIA = false; textoIAVivo = '';
+    refrescarOrbe();
+    setTimeout(function () { if (sesionVoz && vistaActual === 'voz') iniciarMic(); }, 120);
+  }
+  function vigilarInterrupcion() {
+    if (vigilando || !sesionVoz || silenciado || vistaActual !== 'voz' || !MF.prefs().interrumpir || !window.MFAudio || !MFAudio.puedeCompartirMic()) return;
+    vigilando = true;
+    MFAudio.abrirMic().then(function (m) {
+      var t0 = Date.now(), base = 0, sobre = 0;
+      function fin() { m.cerrar(); vigilando = false; }
+      (function tick() {
+        if (!hablando || vistaActual !== 'voz' || !sesionVoz || silenciado) { fin(); return; }
+        var nv = m.nivel(), t = Date.now() - t0;
+        if (t < 700) base = Math.max(base, nv);                       // calibra con lo que vuelve del parlante
+        else {
+          sobre = nv > Math.max(0.34, base * 1.8) ? sobre + 40 : Math.max(0, sobre - 60);
+          if (sobre >= 320) { fin(); interrumpir(); return; }
+        }
+        setTimeout(tick, 40);
+      })();
+    }, function () { vigilando = false; });
+  }
+
   // ---------- Toques ----------
   function tocarOrbe() {
     desbloquearAudio();
-    if (hablando) { cancelarAudio(); return; }          // cortar el audio
-    if (micActivo) { detenerMic(false); return; }        // terminó de hablar: se manda
-    if (esperandoIA) return;
+    if (hablando) { interrumpir(); return; }                               // cortar al asistente y escuchar
+    if (esperandoIA) { cortadoPorUsuario = true; MF.detener(); return; }   // cancelar lo que se está generando
+    if (micActivo) { detenerMic(false); return; }                          // terminó de hablar: se manda
+    sesionVoz = true; sinHabla = 0;
+    if (silenciado) silenciado = false;
     iniciarMic();
+  }
+  function alternarSilencio() {
+    desbloquearAudio();
+    silenciado = !silenciado;
+    if (silenciado) { detenerMic(true); cerrarMedidor(); }
+    else { aviso = null; sinHabla = 0; if (!hablando && !esperandoIA) iniciarMic(); }
+    refrescarOrbe();
+  }
+  // Termina la conversación por voz y vuelve al chat: la conversación (y todo lo hablado) queda ahí
+  function terminarVoz(cortarRespuesta) {
+    sesionVoz = false; silenciado = false;
+    detenerMic(true); cerrarMedidor(); cancelarAudio();
+    if (cortarRespuesta && MF.estaEnviando()) { cortadoPorUsuario = true; MF.detener(); }
+    var v = $('vConv');
+    if (v && !reducirMov) {
+      v.classList.add('saliendo');
+      setTimeout(function () { v.classList.remove('saliendo'); mostrarVista('chat'); }, 180);
+    } else mostrarVista('chat');
+  }
+
+  // ---------- Transcripción (sigue la conversación en vivo; abrirla o cerrarla no corta nada) ----------
+  var transAbierta = false, rafTrans = 0;
+  function textoLimpio(m) { return (m.cards && m.cards.length) ? m.texto.replace(/\n\n✅ [^\n]*/, '') : m.texto; }
+  function pintarTranscripcion() {
+    if (!transAbierta || rafTrans) return;
+    rafTrans = requestAnimationFrame(function () {
+      rafTrans = 0;
+      var lista = $('vTransList'); if (!lista) return;
+      var cerca = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+      var html = MF.mensajes().map(function (m) {
+        return m.rol === 'user'
+          ? '<div class="avt-msg user"><div>' + MD.escapar(m.texto).replace(/\n/g, '<br>') + '</div></div>'
+          : '<div class="avt-msg ia">' + MD.render(textoLimpio(m)) + '</div>';
+      }).join('');
+      var dicho = (textoFinal + ' ' + textoParcial).trim();
+      if (micActivo && dicho) html += '<div class="avt-msg user parcial"><div>' + MD.escapar(dicho) + '</div></div>';
+      if (MF.estaEnviando()) html += '<div class="avt-msg ia live">' + (textoIAVivo ? MD.render(textoIAVivo) : '<span class="avt-puntos"><i></i><i></i><i></i></span>') + '</div>';
+      if (!html) html = '<p class="avt-vacio">Lo que hablen va a aparecer acá.</p>';
+      lista.innerHTML = html;
+      if (cerca) lista.scrollTop = lista.scrollHeight;
+    });
+  }
+  function abrirTranscripcion() {
+    if (transAbierta) return;
+    transAbierta = true;
+    $('vConv').classList.add('trans-open');
+    $('vTrans').setAttribute('aria-hidden', 'false');
+    $('vTransBtn').setAttribute('aria-expanded', 'true');
+    pintarTranscripcion();
+    var l = $('vTransList'); if (l) setTimeout(function () { l.scrollTop = l.scrollHeight; }, 30);
+  }
+  function cerrarTranscripcion() {
+    if (!transAbierta) return;
+    transAbierta = false;
+    $('vConv').classList.remove('trans-open');
+    $('vTrans').setAttribute('aria-hidden', 'true');
+    $('vTransBtn').setAttribute('aria-expanded', 'false');
+  }
+  // Gestos: deslizar hacia arriba sobre el avatar abre; hacia abajo (en el encabezado, o con la lista arriba de todo) cierra
+  function gestos() {
+    var stage = $('vStage'), y0 = null, x0 = 0;
+    function ini(e) { y0 = e.clientY; x0 = e.clientX; }
+    function fin(e) {
+      if (y0 == null) return;
+      var dy = e.clientY - y0, dx = e.clientX - x0; y0 = null;
+      if (Math.abs(dy) > 48 && Math.abs(dy) > Math.abs(dx) * 1.3) { if (dy < 0) abrirTranscripcion(); }
+    }
+    stage.addEventListener('pointerdown', ini);
+    stage.addEventListener('pointerup', fin);
+    stage.addEventListener('pointercancel', function () { y0 = null; });
+    var head = $('vTransHead'), hy = null;
+    head.addEventListener('pointerdown', function (e) { hy = e.clientY; });
+    head.addEventListener('pointerup', function (e) { if (hy != null && e.clientY - hy > 36) cerrarTranscripcion(); hy = null; });
+    var lista = $('vTransList'), ly = null;
+    lista.addEventListener('touchstart', function (e) { ly = lista.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+    lista.addEventListener('touchend', function (e) { if (ly != null && e.changedTouches[0].clientY - ly > 80) cerrarTranscripcion(); ly = null; }, { passive: true });
+    stage.addEventListener('wheel', function (e) { if (e.deltaY > 30) abrirTranscripcion(); }, { passive: true });
+    $('vTransBtn').onclick = function () { transAbierta ? cerrarTranscripcion() : abrirTranscripcion(); };
+    $('vTransCerrar').onclick = cerrarTranscripcion;
   }
 
   // ---------- Elegir una voz ----------
@@ -518,66 +694,97 @@
     reproducir(FRASE_MUESTRA, vozElegidaPreview, function () { hablandoMuestra = true; refrescarOrbe(); }, function () { hablandoMuestra = false; refrescarOrbe(); });
   }
 
-  // ---------- API para app.js ----------
+  // ---------- API para app.js y asistente-chat.js ----------
+  function reiniciarBanderas() {
+    esperandoIA = false; hablando = false; hablandoMuestra = false; micActivo = false; silenciado = false; sinHabla = 0;
+    aviso = null; textoIAVivo = ''; leyendaUsuario = ''; textoFinal = ''; textoParcial = ''; cortadoPorUsuario = false;
+  }
   window.MFAsis = {
     pintarUso: pintarUso,
     alAbrir: function (vista) {
-      // Al tocar la burbuja se abre primero el chat de texto (con el micrófono al lado de la escritura
-      // para pasar a la pantalla de voz); la voz solo se abre si se pide a propósito
+      // Al tocar la burbuja se abre primero el chat de texto; la conversación por voz solo se abre si se pide a propósito
       var v = vista === 'voz' ? 'voz' : 'chat';
       if (v === 'voz' && !SR) v = 'chat';
-      esperandoIA = false; hablando = false; hablandoMuestra = false; micActivo = false;
-      mostrarTextoVoz('');
+      detenerMic(true); cancelarAudio(); reiniciarBanderas();
       this.alCambiarVoz(MF.getVoz());
+      sesionVoz = v === 'voz';
       mostrarVista(v);
+      if (sesionVoz) iniciarMic();
     },
     alCerrar: function () {
-      detenerMic(true);
-      cancelarAudio();
-      esperandoIA = false;
+      detenerMic(true); cerrarMedidor(); cancelarAudio();
+      sesionVoz = false; esperandoIA = false;
+      var anterior = vistaActual;
       vistaActual = null;
+      cerrarTranscripcion();
       $('vConv').classList.remove('on'); $('vElegir').classList.remove('on'); $('chatPanel').classList.remove('on');
       $('chatBack').classList.remove('modo-chat', 'open');
+      if (anterior === 'chat' && window.MFChatUI) MFChatUI.alOcultar();
     },
     alCambiarVoz: function (n) {
       vozElegidaPreview = n;
-      var nom = $('chatVozNombre'); if (nom) nom.textContent = VOCES[n].nombre;
-      var mini = $('chatMini'); if (mini) mini.classList.toggle('v2', n === '2');
+      if (avatar) avatar.voz(n);
       refrescarOrbe();
       if (vistaActual === 'elegir') pintarSelector();
-    }
+    },
+    // Desde el botón de voz del chat
+    abrirVoz: function () {
+      if (!SR) { MF.toast('Tu navegador no permite hablar con el asistente. Escribile por texto.'); return; }
+      desbloquearAudio();
+      reiniciarBanderas();
+      sesionVoz = true;
+      esperandoIA = MF.estaEnviando();
+      mostrarVista('voz');
+      if (!esperandoIA) iniciarMic();
+    },
+    elegirVoz: function () { vistaAntesDeElegir = vistaActual === 'voz' ? 'voz' : 'chat'; mostrarVista('elegir'); },
+    hayVoz: !!SR
   };
 
   // ---------- Conexión de botones ----------
   function iniciar() {
+    if (window.MFAvatar) {
+      avatar = MFAvatar.crear($('mfAvatar'), { voz: MF.getVoz() });
+      avatar.fuenteNivel(function () {
+        var e = avatar.actual();
+        if (e === 'listening') return medidorMic ? medidorMic.nivel() : 0;
+        if (e === 'speaking') return window.MFAudio ? MFAudio.nivelSalida() : 0;
+        return 0;
+      });
+      avatarPick = MFAvatar.crear($('mfAvatarPick'), { voz: MF.getVoz() });
+      avatarPick.fuenteNivel(function () { return window.MFAudio ? MFAudio.nivelSalida() : 0; });
+    }
     // En pantallas anchas el asistente es una ventana flotante: tocar afuera la cierra
     $('chatBack').addEventListener('click', function (e) { if (e.target === this) MF.cerrar(); });
     $('orbBtn').onclick = tocarOrbe;
-    $('vMicBtn').onclick = function () { desbloquearAudio(); if (micActivo) detenerMic(false); else iniciarMic(); };
-    $('vTecladoBtn').onclick = function () { cancelarAudio(); mostrarVista('chat'); };
-    $('vCerrarBtn').onclick = function () { MF.cerrar(); };
-    $('vozLeerBtn').onclick = function () { MF.setVozActivada(!MF.vozActivada()); };
-    $('vozElegirBtn').onclick = function () { vistaAntesDeElegir = 'voz'; mostrarVista('elegir'); };
-    $('chatWhoBtn').onclick = function () { vistaAntesDeElegir = 'chat'; mostrarVista('elegir'); };
+    $('vMicBtn').onclick = alternarSilencio;
+    $('vTecladoBtn').onclick = function () { terminarVoz(false); };
+    $('vCerrarBtn').onclick = function () { terminarVoz(true); };
+    $('vMinBtn').onclick = function () { terminarVoz(false); };
     $('vElegirVolver').onclick = function () { cancelarAudio(); mostrarVista(vistaAntesDeElegir); };
     $('orbPickBtn').onclick = tocarMuestra;
     $('dot1Btn').onclick = function () { elegirPreview('1'); };
     $('dot2Btn').onclick = function () { elegirPreview('2'); };
     $('vUsarBtn').onclick = function () { cancelarAudio(); MF.setVoz(vozElegidaPreview); mostrarVista(vistaAntesDeElegir); };
-    // En el chat de texto, el micrófono pasa a la pantalla de voz (si el navegador puede dictar)
-    var cm = $('chatMicBtn');
-    if (cm) {
-      if (!SR) cm.style.display = 'none';
-      else cm.onclick = function () { desbloquearAudio(); mostrarVista('voz'); };
-    }
+    gestos();
     if (!SR) { var t = $('vTecladoBtn'); if (t) t.style.display = 'none'; }
+
+    MF.suscribir('mensajes', function () { pintarTranscripcion(); });
+    MF.suscribir('parcial', function (t) { textoIAVivo = t || ''; if (vistaActual === 'voz') { refrescarOrbe(); pintarTranscripcion(); } });
+    MF.suscribir('enviando', function (v) { if (!v) { textoIAVivo = textoIAVivo; } esperandoIA = !!v; if (vistaActual === 'voz') { refrescarOrbe(); pintarTranscripcion(); } });
+    MF.suscribir('prefs', function () { aplicarVelocidad(); });
+
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && vistaActual) { e.stopPropagation(); MF.cerrar(); }
+      if (e.key !== 'Escape' || !vistaActual) return;
+      e.stopPropagation();
+      if (vistaActual === 'voz' && transAbierta) { cerrarTranscripcion(); return; }
+      if (vistaActual === 'voz') { terminarVoz(true); return; }
+      if (vistaActual === 'elegir') { cancelarAudio(); mostrarVista(vistaAntesDeElegir); return; }
+      MF.cerrar();
     });
-    MFAsis_ready();
+    refrescarOrbe();
     pintarUso();
   }
-  function MFAsis_ready() { window.MFAsis.alCambiarVoz(MF.getVoz()); }
 
   // app.js inicia en DOMContentLoaded; este archivo se carga después, así que su
   // listener corre una vez que app.js ya conectó sus botones (y puede pisarlos).
