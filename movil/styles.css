@@ -778,7 +778,11 @@ svg { flex-shrink: 0; }
   .desk-row.r2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .only-desk, .card.only-desk { display: flex; }
   .desk-col { display: flex; flex-direction: column; gap: 16px; }
-  .desk-col #ultMovCard { flex: 1 1 auto; }
+  .desk-col #ultMovCard { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .desk-col #ultMovCard .mov-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+  .desk-col, .desk-col > .card { min-height: 0; }
+  /* Alto de la fila superior acotado: la lista de movimientos se desplaza adentro en vez de estirar las demás tarjetas */
+  .desk-row.r1 { height: clamp(480px, 54vh, 600px); }
   .desk-row.r3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .desk-row.r4 { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
   .kpi { gap: 10px; }
