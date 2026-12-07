@@ -123,6 +123,18 @@ El servidor descarta duplicados (misma notificación en menos de 3 minutos), ign
 * La app solo carga su propia web; cualquier otro enlace se abre afuera, en el navegador. La vuelta del login
   (`misfinanzas://auth`) solo se acepta durante los 10 minutos posteriores a haberlo iniciado desde la app.
 
+## Compartir un comprobante (cargar un gasto desde una imagen)
+
+Sirve para lo que Mercado Pago no avisa por notificación (por ejemplo, las transferencias que hacés vos):
+en Mercado Pago, después de transferir, tocá **Compartir comprobante** (o sacá una captura y compartila desde
+la galería) y elegí **Mis Finanzas: cargar gasto**. La app reduce la imagen, la manda a `gasto-rapido`
+(`POST /propuesta` con `imagenBase64`, ya soportado por el servidor: no hay que redesplegar nada), Claude lee
+monto, destinatario y fecha, y el gasto se carga solo con la categoría sugerida (aviso con **Deshacer**). Si no
+puede leer un pago, avisa y no registra nada. También acepta texto compartido (`text/plain`). No acepta PDF.
+Código: `ComprobanteActivity.kt` (recibe y reduce la imagen) + `EnviarWorker.encolarComprobante` (misma cola
+con reintentos que el detector). Requiere el celular conectado (código de acceso guardado) y el modo no puede
+estar en «Solo propuestas» para que se cargue solo; en ese modo queda pendiente en la app.
+
 ## Compilar
 
 Las herramientas (JDK 17, Android SDK, Gradle) viven en `%USERPROFILE%\android-dev`, **fuera de OneDrive**, y
