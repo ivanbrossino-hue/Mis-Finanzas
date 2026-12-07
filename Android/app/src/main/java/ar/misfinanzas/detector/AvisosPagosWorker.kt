@@ -25,14 +25,12 @@ class AvisosPagosWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, pa
 
         val prefs = ctx.getSharedPreferences("avisos_pagos", Context.MODE_PRIVATE)
         val primera = !prefs.contains("vistos")
-        val vistos = (prefs.getString("vistos", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
 
         j.optJSONObject("pendientes")?.optJSONArray("items")?.let { a ->
             for (i in a.length() - 1 downTo 0) {          // del más viejo al más nuevo
                 val o = a.getJSONObject(i)
                 val id = o.optString("id")
-                if (id.isBlank() || id in vistos) continue
-                vistos.add(id)
+                if (id.isBlank() || !marcarVisto(ctx, id)) continue
                 if (primera) continue
                 val monto = Formato.pesos(o.optDouble("monto"))
                 val quien = o.str("comercio") ?: "un pago"
@@ -47,8 +45,7 @@ class AvisosPagosWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, pa
             for (i in a.length() - 1 downTo 0) {
                 val o = a.getJSONObject(i)
                 val id = o.optString("id")
-                if (id.isBlank() || id in vistos) continue
-                vistos.add(id)
+                if (id.isBlank() || !marcarVisto(ctx, id)) continue
                 if (primera) continue
                 Avisos.pagoNuevo(
                     ctx, id, "Registré ${Formato.pesos(o.optDouble("monto"))}",
@@ -56,11 +53,21 @@ class AvisosPagosWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, pa
                 )
             }
         }
-        prefs.edit().putString("vistos", vistos.takeLast(200).joinToString(",")).apply()
+        if (primera) prefs.edit().putString("vistos", prefs.getString("vistos", "") ?: "").apply()   // ya no es la primera vez
         return Result.success()
     }
 
     companion object {
+        /** Marca un pago como avisado. Devuelve false si ya lo estaba (evita avisar dos veces: Firebase y consulta periódica). */
+        @Synchronized
+        fun marcarVisto(ctx: Context, id: String): Boolean {
+            val prefs = ctx.getSharedPreferences("avisos_pagos", Context.MODE_PRIVATE)
+                if (id in vistos) return false
+            vistos.add(id)
+            prefs.edit().putString("vistos", vistos.takeLast(200).joinToString(",")).apply()
+            return true
+        }
+
         fun programar(ctx: Context) {
             val pedido = PeriodicWorkRequestBuilder<AvisosPagosWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
