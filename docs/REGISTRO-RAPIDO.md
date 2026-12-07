@@ -238,3 +238,23 @@ En este orden. No generes tokens antes del paso **e**. Cada paso con deploy o me
 - [ ] Una app vieja (anterior a la v44) que quede abierta en algún celular vuelve a guardar "a ciegas": después de volver atrás, abrirla dos veces en cada celular.
 
 **Opcional, más adelante:** SQL 13 (sección 7). No hace falta para nada de lo anterior.
+
+
+## Mercado Pago por API (sin depender de las notificaciones)
+
+`POST /gasto-rapido/mp-sync` (solo cron, header `x-cron-secret`) consulta `GET /v1/payments/search` de la cuenta de
+Mercado Pago (Access Token de producción de una aplicación propia) cada minuto y deja una propuesta por cada
+pago aprobado: **pagaste vos** (`payer_id` = tu cuenta: transferencias, QR, pagos) → gasto; **te pagaron**
+(`collector_id` = tu cuenta) → ingreso. Se ignoran las recargas desde el banco (`account_fund`), lo rechazado y
+lo reembolsado. Un pago = una propuesta para siempre (huella = sha256 del id de pago): no duplica aunque se
+vuelva a leer. Mercado Pago no informa el nombre del destinatario de una transferencia: la propuesta se llama
+"Transferencia enviada ·1234" (últimos 4 dígitos de la cuenta destino) y, cuando la confirmás con una categoría,
+la app aprende ese destinatario. Con `MP_AUTO=true` los gastos de destinatarios/comercios ya conocidos se
+registran solos (con Deshacer 10 min). `POST /gasto-rapido/mp-sync?simular=1` muestra qué haría sin escribir nada.
+Secretos: `MP_ACCESS_TOKEN`, `MP_EMAIL`, `CRON_SECRET` (+ `MP_AUTO`, `MP_DIAS`). SQL: `nube/15-mercadopago-sync.sql`.
+
+### Mercado Pago: seguridad y avisos
+- **Solo lectura por código**: `mpLeer()` solo hace `GET` a `/users/me` y `/v1/payments/search`, sin seguir redirecciones. No hay ninguna llamada que escriba o mueva dinero. (Mercado Pago no permite crear un Access Token "solo lectura": el límite lo pone este código, por eso el token vive únicamente como secreto de Supabase.)
+- El token nunca está en la base, en el repo ni en el navegador; solo en *Edge Functions → Secrets* (`MP_ACCESS_TOKEN`). Se valida el formato antes de usarlo. Interruptor de emergencia: `MP_ACTIVO=false`.
+- La cuenta de la otra persona se guarda como hash, no como número. Auditoría en `mp_sync_log` (sin montos ni nombres, 60 días). Los datos de la app van cifrados en tránsito (TLS) y en reposo (Supabase), con RLS por proyecto.
+- **Avisos push** por cada pago nuevo: si no conoce el comercio pregunta la categoría; si ya lo conoce y está `MP_AUTO=true`, lo registra y pregunta si querés agregar una nota; si no, pide confirmar con la categoría sugerida. Requiere las claves VAPID ya configuradas. En iPhone funciona con la PWA instalada; el APK de Android no recibe Web Push.

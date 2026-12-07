@@ -80,6 +80,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_AVISOS)
         }
 
+        AvisosPagosWorker.programar(this)   // avisos de pagos nuevos de Mercado Pago (cada 15 min)
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) manejarIntent(intent, inicial = true)
     }
@@ -171,6 +172,11 @@ class MainActivity : Activity() {
         val data = i?.data
         if (data != null && data.scheme == "misfinanzas" && data.host == "auth") {
             volverDelLogin(data)
+            return
+        }
+        val pendiente = i?.getStringExtra("pendiente")
+        if (pendiente != null && Regex("[A-Za-z0-9-]{8,64}").matches(pendiente)) {
+            web.loadUrl(Config.SITIO + "?pendiente=" + pendiente + if (i?.getBooleanExtra("nota", false) == true) "&nota=1" else "")
             return
         }
         val accion = i?.getStringExtra("accion")

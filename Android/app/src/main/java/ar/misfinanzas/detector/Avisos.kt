@@ -65,6 +65,18 @@ object Avisos {
         publicar(ctx, entradaId.hashCode(), constructor(ctx, "Pago para confirmar", "$resumen. Elegí la categoría en la app (Pendientes).").build())
     }
 
+    /** Aviso de un pago nuevo de Mercado Pago: al tocarlo abre la app en ese pago (categoría o nota). */
+    fun pagoNuevo(ctx: Context, id: String, titulo: String, texto: String, nota: Boolean) {
+        val abrir = PendingIntent.getActivity(
+            ctx, id.hashCode(),
+            Intent(ctx, MainActivity::class.java).putExtra("pendiente", id).putExtra("nota", nota)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = constructor(ctx, titulo, texto).setContentIntent(abrir).build()
+        publicar(ctx, id.hashCode(), n)
+    }
+
     fun error(ctx: Context, mensaje: String) {
         publicar(ctx, ID_ERROR, constructor(ctx, "Detector de pagos", mensaje).build())
     }

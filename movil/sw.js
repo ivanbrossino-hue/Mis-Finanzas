@@ -6,14 +6,14 @@
 // IMPORTANTE: subí CACHE_VERSION cada vez que cambies este archivo o la lista de
 // ASSETS — si no, los navegadores que ya instalaron la PWA pueden seguir viendo
 // una versión vieja del cascarón por un rato.
-const CACHE_VERSION = 'v78';
+const CACHE_VERSION = 'v80';
 const CACHE_NAME = 'mis-finanzas-' + CACHE_VERSION;
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=48',
   './sync-merge.js?v=1',
-  './app.js?v=53',
+  './app.js?v=55',
   './asistente.js?v=9',
   './asistente.css?v=1',
   './asistente-md.js?v=1',
@@ -75,7 +75,7 @@ self.addEventListener('notificationclick', function (event) {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (lista) {
       for (var i = 0; i < lista.length; i++) {
-        if (lista[i].url.indexOf(location.origin) === 0 && 'focus' in lista[i]) return lista[i].focus();
+        if (lista[i].url.indexOf(location.origin) === 0 && 'focus' in lista[i]) { lista[i].postMessage({ tipo: 'abrir', url: url }); return lista[i].focus(); }
       }
       if (self.clients.openWindow) return self.clients.openWindow(url);
     })

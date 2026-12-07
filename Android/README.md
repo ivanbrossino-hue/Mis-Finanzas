@@ -168,3 +168,8 @@ otra PC, desinstalá la app antes de instalar esa versión.
 `Formato.kt` tiene una copia de **solo presentación** de los nombres de categoría. El servidor es quien
 decide la categoría: si se agrega una categoría nueva, esta app sigue funcionando (muestra el id) y solo hay
 que sumarla ahí para que se vea con tilde y mayúscula.
+
+## Avisos de pagos de Mercado Pago (APK)
+`AvisosPagosWorker` (WorkManager, cada 15 min) consulta `GET /resumen` y muestra una notificación nativa por cada pago nuevo
+(pendiente de categoría o registrado solo). Al tocarla abre la app en ese pago (`?pendiente=<id>`). Cada pago se avisa una vez;
+la primera corrida solo anota lo que ya existía. Es la cota de Android: para avisos instantáneos hace falta Firebase Cloud Messaging.
