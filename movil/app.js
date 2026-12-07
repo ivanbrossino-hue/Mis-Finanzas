@@ -581,6 +581,49 @@
     if (panel) panel.classList.remove('modo-historial');
   }
 
+  // Análisis ya calculado para el asistente (así no hace cuentas y no se equivoca): proyección a fin de mes,
+  // presupuestos excedidos o en riesgo y cuánto subió/bajó cada categoría contra el mes anterior.
+  function insightsParaChat(porCat, gas, dia, diasMes, esActual, mAnt) {
+    var ing = totalIngresos(mesActivo);
+    var ritmo = gas / dia;
+    var proyGas = esActual ? Math.round(ritmo * diasMes) : gas;
+    var faltan = esActual ? diasMes - dia : 0;
+    var balance = balanceMes(mesActivo);
+    var proyeccion = {
+      esMesEnCurso: esActual,
+      gastoPorRitmoActual: proyGas,
+      balanceProyectado: ing - proyGas,
+      disponiblePorDiaHastaFinDeMes: faltan > 0 ? Math.round(Math.max(0, balance) / faltan) : null,
+      nota: 'La proyección por ritmo puede sobrestimar si los gastos fijos (alquiler, servicios) ya se cargaron al inicio del mes.'
+    };
+    var alertas = [];
+    var pres = estado.presupuestos || {};
+    Object.keys(pres).forEach(function (c) {
+      var tope = Number(pres[c]) || 0;
+      if (tope <= 0) return;
+      var g = porCat[c] || 0;
+      var pct = Math.round((g / tope) * 100);
+      var proy = esActual ? Math.round((g / dia) * diasMes) : g;
+      if (g > tope) alertas.push({ tipo: 'excedido', categoria: c, nombre: getCatNombre(c), gastado: g, tope: tope, excedeEn: g - tope });
+      else if (pct >= 80) alertas.push({ tipo: 'cerca_del_tope', categoria: c, nombre: getCatNombre(c), gastado: g, tope: tope, porcentajeUsado: pct });
+      else if (esActual && proy > tope) alertas.push({ tipo: 'va_a_excederse_por_ritmo', categoria: c, nombre: getCatNombre(c), gastado: g, tope: tope, proyectadoFinDeMes: proy });
+    });
+    if (ing > 0 && balance < 0) alertas.push({ tipo: 'gastos_superan_ingresos', faltante: -balance });
+    var variacion = null;
+    if (mAnt) {
+      var ant = gastosPorCategoria(mAnt);
+      variacion = [];
+      CATEGORIAS.forEach(function (c) {
+        var a = ant[c.id] || 0, h = porCat[c.id] || 0;
+        if (!a && !h) return;
+        variacion.push({ categoria: c.id, nombre: getCatNombre(c.id), mesAnterior: a, esteMes: h, diferencia: h - a, porcentaje: a > 0 ? Math.round(((h - a) / a) * 100) : null });
+      });
+      variacion.sort(function (x, y) { return Math.abs(y.diferencia) - Math.abs(x.diferencia); });
+      variacion = variacion.slice(0, 6);
+    }
+    return { proyeccion: proyeccion, alertas: alertas, variacion: variacion };
+  }
+
   // Resumen compacto (no todo el historial) que se manda como contexto a la
   // IA en cada mensaje — solo lo necesario para responder preguntas y
   // comparar contra el mes anterior, sin mandar años de datos innecesarios.
@@ -615,8 +658,13 @@
       .sort(function (a, b) { return (Number(b.monto) || 0) - (Number(a.monto) || 0); }).slice(0, 5)
       .map(function (g) { return { categoria: g.categoria, fila: g.nombre, monto: Number(g.monto) || 0 }; });
     var movMes = (m.movimientos || []).slice().sort(function (a, b) { return (Number(b.monto) || 0) - (Number(a.monto) || 0); })[0];
+    var ins = insightsParaChat(porCat, gas, dia, diasMes, esActual, hayMesAnterior ? mAnt : null);
     return {
       hoy: isoHoyApp(),
+      proyeccionFinDeMes: ins.proyeccion,
+      alertas: ins.alertas,
+      variacionVsMesAnterior: ins.variacion,
+      gastosRecurrentes: detectarRecurrentes().map(function (g) { return { categoria: g.categoria, fila: g.nombre, monto: Number(g.monto) || 0 }; }),
       mesActivo: mesKeyLabel(mesActivo),
       mesActivoClave: mesActivo,
       mesesDisponibles: mesesOrdenados(),
@@ -1090,6 +1138,33 @@
 
   // vista (opcional): 'voz' | 'chat'. asistente.js decide cuál mostrar si no se indica
   // (voz si el navegador tiene dictado; si no, chat de texto).
+  // Atajos del chat según cómo vengas este mes: si hay un presupuesto excedido, el primero es sobre eso, etc.
+  // Los fijos de siempre quedan al final. Cada atajo manda una pregunta (data-q) o deja escrito el comienzo (data-pre).
+  function refrescarChipsChat() {
+    var cont = document.getElementById('chatChips');
+    if (!cont) return;
+    var sug = [];
+    try {
+      var porCat = gastosPorCategoria(mesActivo);
+      var pres = estado.presupuestos || {};
+      var excedidos = Object.keys(pres).filter(function (c) { return Number(pres[c]) > 0 && (porCat[c] || 0) > Number(pres[c]); });
+      if (excedidos.length) sug.push(['¿Qué presupuesto me pasé?', 'Me pasé de algún presupuesto? Decime cuáles y por cuánto, y cómo lo puedo compensar.']);
+      if (mesActivo === mesActualKey()) {
+        sug.push(['¿Cómo cierro el mes?', '¿Cómo voy a cerrar el mes si sigo a este ritmo? ¿Cuánto puedo gastar por día hasta fin de mes?']);
+      }
+      if (estado.meses[mesAnteriorKey(mesActivo)]) sug.push(['Vs. mes pasado', 'Compará este mes con el anterior: ¿en qué categorías gasté más y en cuáles menos?']);
+      if (balanceMes(mesActivo) < 0) sug.push(['¿Dónde recorto?', 'Mis gastos superan mis ingresos. ¿Dónde me conviene recortar primero?']);
+      else sug.push(['¿Cuánto puedo ahorrar?', '¿Cuánto podría ahorrar este mes y en qué categoría me conviene ajustar para ahorrar más?']);
+    } catch (e) { sug = []; }
+    var html = sug.slice(0, 3).map(function (x) {
+      return '<button class="chip" type="button" data-q="' + escapeAttr(x[1]) + '">' + escapeHtml(x[0]) + '</button>';
+    }).join('') +
+      '<button class="chip" type="button" data-q="¿Cuánto gasté este mes?">¿Cuánto gasté?</button>' +
+      '<button class="chip" type="button" data-q="¿En qué categoría gasto más?">¿En qué gasto más?</button>' +
+      '<button class="chip" type="button" data-pre="Gasté ">Anotar un gasto</button>';
+    cont.innerHTML = html;
+  }
+
   function abrirChat(vista) {
     if (!modoCuenta || !miProyectoId) { toast('Iniciá sesión primero.'); return; }
     // Cada vez que se abre la burbuja arranca una conversación nueva — las
@@ -1102,6 +1177,7 @@
     document.getElementById('chatBack').classList.add('open');
     renderChatMensajes();
     renderListaCompra();
+    refrescarChipsChat();
     if (window.MFAsis) window.MFAsis.alAbrir(vista);
     else if (panel) { panel.classList.add('on'); document.getElementById('chatBack').classList.add('modo-chat'); }
   }
@@ -4940,12 +5016,12 @@
       document.getElementById('chatSendBtn').onclick = enviarYLimpiar;
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') enviarYLimpiar(); });
       // Atajos de preguntas (mandan el mensaje) y de inicio de frase (lo dejan escrito)
-      document.querySelectorAll('#chatChips [data-q], #chatChips [data-pre]').forEach(function (b) {
-        b.onclick = function () {
-          var q = b.getAttribute('data-q');
-          if (q) enviarMensajeChat(q);
-          else { inp.value = b.getAttribute('data-pre'); inp.focus(); }
-        };
+      document.getElementById('chatChips').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-q], [data-pre]');
+        if (!b) return;
+        var q = b.getAttribute('data-q');
+        if (q) enviarMensajeChat(q);
+        else { inp.value = b.getAttribute('data-pre'); inp.focus(); }
       });
       // Acciones de cada respuesta del asistente (escuchar, copiar, deshacer)
       document.getElementById('chatMensajes').addEventListener('click', function (e) {
