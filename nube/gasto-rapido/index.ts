@@ -633,6 +633,19 @@ async function sincronizarMercadoPago(req: Request): Promise<Response> {
   if (!miembro) throw new ErrorApi(404, "proyecto_inexistente", "No encontré un proyecto para ese MP_EMAIL");
   const s: Sesion = { tokenId: "", userId: miembro.user_id, proyectoId: miembro.proyecto_id, alcance: "detector", dispositivo: "Mercado Pago", etiqueta: "mercadopago" };
 
+  const resumen = { revisados: 0, nuevos: 0, auto_registrados: 0, pendientes: 0, ya_estaban: 0, simulado: simular, cuentas: 0 };
+  const detalle: Record<string, unknown>[] = [];
+  // Una o dos cuentas de Mercado Pago (la tuya y la de tu pareja) que cargan al MISMO proyecto.
+  const tokens = [MP_TOKEN, (Deno.env.get("MP_ACCESS_TOKEN_2") ?? "").replace(/["'\s]/g, "")].filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    if (!tokenMPValido(tokens[i])) { if (i === 0) throw new ErrorApi(500, "token_invalido_mp", "MP_ACCESS_TOKEN no tiene el formato correcto"); continue; }
+    try { await sincronizarCuenta(tokens[i]); resumen.cuentas++; }
+    catch (e) { if (i === 0) throw e; console.error("mp-sync: falló la cuenta 2", (e as Error)?.message); await logMP(s.proyectoId, "error_cuenta_2", {}); }
+  }
+  if (!simular) await logMP(s.proyectoId, "ok", { revisados: resumen.revisados, nuevos: resumen.nuevos, auto: resumen.auto_registrados, cuentas: resumen.cuentas });
+  return json({ ok: true, ...resumen, ...(simular ? { detalle } : {}) });
+
+  async function sincronizarCuenta(MP_TOKEN: string) {
   const rMe = await mpLeer(MP_TOKEN, "/users/me");
   if (!rMe.ok) { await logMP(s.proyectoId, "error_identificar", { status: rMe.status }); throw new ErrorApi(502, "no_pude_leer", `Mercado Pago respondió ${rMe.status} al identificar la cuenta (¿el Access Token es válido?)`); }
   const yo = String((await rMe.json()).id ?? "");
@@ -643,8 +656,7 @@ async function sincronizarMercadoPago(req: Request): Promise<Response> {
   if (!rPag.ok) { await logMP(s.proyectoId, "error_buscar", { status: rPag.status }); throw new ErrorApi(502, "no_pude_leer", `Mercado Pago respondió ${rPag.status} al buscar pagos`); }
   const pagos: PagoMP[] = ((await rPag.json()).results || []).map((p: any) => clasificarPagoMP(p, yo)).filter(Boolean).reverse();   // del más viejo al más nuevo
 
-  const resumen = { revisados: pagos.length, nuevos: 0, auto_registrados: 0, pendientes: 0, ya_estaban: 0, simulado: simular };
-  const detalle: Record<string, unknown>[] = [];
+  resumen.revisados += pagos.length;
   const mapa = await mapaComercios(s.proyectoId);
   for (const pg of pagos) {
     if (pg.generica) pg.comercioNorm = "mp " + (await sha256Hex("mpotro|" + s.proyectoId + "|" + pg.otro)).slice(0, 12);
@@ -695,8 +707,7 @@ async function sincronizarMercadoPago(req: Request): Promise<Response> {
       resumen.pendientes++;
     }
   }
-  if (!simular) await logMP(s.proyectoId, "ok", { revisados: resumen.revisados, nuevos: resumen.nuevos, auto: resumen.auto_registrados });
-  return json({ ok: true, ...resumen, ...(simular ? { detalle } : {}) });
+  }
 }
 
 async function manejar(req: Request, ruta: string[]): Promise<Response> {
