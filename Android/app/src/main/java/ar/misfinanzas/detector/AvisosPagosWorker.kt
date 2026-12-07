@@ -62,7 +62,8 @@ class AvisosPagosWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, pa
         @Synchronized
         fun marcarVisto(ctx: Context, id: String): Boolean {
             val prefs = ctx.getSharedPreferences("avisos_pagos", Context.MODE_PRIVATE)
-                if (id in vistos) return false
+            val vistos = (prefs.getString("vistos", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
+            if (id in vistos) return false
             vistos.add(id)
             prefs.edit().putString("vistos", vistos.takeLast(200).joinToString(",")).apply()
             return true
