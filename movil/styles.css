@@ -793,6 +793,8 @@ svg { flex-shrink: 0; }
   #evoCard .evo-canvas-wrap canvas { position: absolute; inset: 0; }
   .askbar { width: 100%; max-width: clamp(780px, 48vw, 1000px); margin: 6px auto 0; padding: 14px 16px; border-radius: 32px; flex-direction: column; gap: 12px; }
   .askbar .chip { height: 36px; padding: 0 16px; }
+  /* Fijo abajo mientras se desplaza la página (no hace falta bajar hasta el final para usarlo) */
+  .askbar { position: sticky; bottom: 14px; z-index: 40; background: var(--sheetbg, var(--glass)); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 14px 40px rgba(10, 30, 25, .22); }
   body[data-pagina="resumen"] .fabo { display: none; }
 
   /* Gastos: totales y lista de categorías en dos columnas */
