@@ -39,6 +39,25 @@
             </intent-filter>
         </activity>
 
+        <!-- «Compartir» un comprobante (imagen o texto) desde cualquier app, por ejemplo Mercado Pago -->
+        <activity
+            android:name=".ComprobanteActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Mis Finanzas: cargar gasto"
+            android:theme="@style/Theme.Transparente">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- Configuración de la lectura de notificaciones de Mercado Pago -->
         <activity
             android:name=".DetectorActivity"

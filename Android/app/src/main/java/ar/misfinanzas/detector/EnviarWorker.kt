@@ -22,20 +22,45 @@ import java.util.concurrent.TimeUnit
  */
 class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
 
+    private var reintentando = false
+
     override fun doWork(): Result {
+        val r = hacer()
+        // La imagen temporal del comprobante se borra apenas termina (salvo que se vaya a reintentar)
+        if (!reintentando) inputData.getString(K_IMAGEN)?.let { runCatching { java.io.File(it).delete() } }
+        return r
+    }
+
+    private fun hacer(): Result {
         val ctx = applicationContext
         val id = inputData.getString(K_ID) ?: return Result.failure()
-        val texto = inputData.getString(K_TEXTO) ?: return Result.failure()
+        val texto = inputData.getString(K_TEXTO)
+        val rutaImagen = inputData.getString(K_IMAGEN)
+        if (texto == null && rutaImagen == null) return Result.failure()
         val soloPropuesta = inputData.getBoolean(K_SOLO_PROPUESTA, false)
+        val compartido = inputData.getBoolean(K_COMPARTIDO, false)
 
         if (Config.token(ctx).isEmpty()) {
             Registro.actualizar(ctx, id) { it.estado = "error"; it.detalle = "Falta pegar el código de acceso en la app" }
+            if (compartido) Avisos.error(ctx, "Falta conectar el celular: Ajustes → Atajos del celular → Conectar un celular.")
             return Result.failure()
         }
 
         // Paso 1: crear la propuesta (se salta si un intento anterior ya la creó)
         if (Registro.buscar(ctx, id)?.propuestaId == null) {
-            val terminado = etapaPropuesta(ctx, id, texto, soloPropuesta)
+            val cuerpo = JSONObject().put("origen", "android-notif")
+            if (rutaImagen != null) {
+                val archivo = java.io.File(rutaImagen)
+                if (!archivo.exists()) {
+                    Registro.actualizar(ctx, id) { it.estado = "error"; it.detalle = "No se encontró la imagen del comprobante" }
+                    return Result.failure()
+                }
+                val b64 = android.util.Base64.encodeToString(archivo.readBytes(), android.util.Base64.NO_WRAP)
+                cuerpo.put("imagenBase64", b64)
+            } else {
+                cuerpo.put("texto", texto)
+            }
+            val terminado = etapaPropuesta(ctx, id, cuerpo, soloPropuesta, compartido)
             if (terminado != null) return terminado
         }
 
@@ -46,8 +71,8 @@ class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
     }
 
     /** Devuelve el resultado final si ya no hay nada más que hacer, o null si falta confirmar. */
-    private fun etapaPropuesta(ctx: Context, id: String, texto: String, soloPropuesta: Boolean): Result? {
-        val r = Api.llamar(ctx, "POST", "/propuesta", JSONObject().put("origen", "android-notif").put("texto", texto))
+    private fun etapaPropuesta(ctx: Context, id: String, cuerpo: JSONObject, soloPropuesta: Boolean, compartido: Boolean): Result? {
+        val r = Api.llamar(ctx, "POST", "/propuesta", cuerpo)
         if (transitorio(r)) return reintento(ctx, id, r.error ?: "código ${r.codigo}")
         if (r.codigo !in 200..299) {
             val msg = mensajeError(r)
@@ -62,10 +87,12 @@ class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         }
         if (j.optBoolean("ignorado")) {
             Registro.actualizar(ctx, id) { it.estado = "ignorado"; it.detalle = "No parece un pago: no se registró nada" }
+            if (compartido) Avisos.error(ctx, "No pude encontrar un pago en ese comprobante. Probá con una captura donde se vea el monto y a quién.")
             return Result.success()
         }
         if (j.optBoolean("ya_existe")) {
             Registro.actualizar(ctx, id) { it.estado = "duplicado"; it.detalle = "Ya estaba detectado hace unos minutos" }
+            if (compartido) Avisos.error(ctx, "Ese pago ya estaba cargado (se detectó hace pocos minutos).")
             return Result.success()
         }
         val propuestaId = j.str("id")
@@ -78,7 +105,8 @@ class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         val categoria = j.optJSONObject("sugerencia")?.str("categoria")
         val auto = !soloPropuesta && when (Config.modo(ctx)) {
             Config.MODO_TODO -> esIngreso || categoria != null
-            Config.MODO_HIBRIDO -> j.optBoolean("comercio_conocido")
+            // Un comprobante que compartís vos a propósito se carga solo (con la categoría sugerida), aunque el comercio sea nuevo
+            Config.MODO_HIBRIDO -> j.optBoolean("comercio_conocido") || (compartido && (esIngreso || categoria != null))
             else -> false
         }
         val resumen = Formato.resumenPago(esIngreso, j.optDouble("monto", 0.0), j.str("comercio"))
@@ -140,6 +168,7 @@ class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
 
     private fun reintento(ctx: Context, id: String, motivo: String): Result {
         if (runAttemptCount < MAX_INTENTOS) {
+            reintentando = true
             Registro.actualizar(ctx, id) { it.estado = "enviando"; it.detalle = "Sin respuesta ($motivo), reintentando…" }
             return Result.retry()
         }
@@ -152,12 +181,25 @@ class EnviarWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         const val K_ID = "id"
         const val K_TEXTO = "texto"
         const val K_SOLO_PROPUESTA = "solo"
+        const val K_IMAGEN = "imagen"          // ruta de un JPEG temporal (el comprobante compartido)
+        const val K_COMPARTIDO = "compartido"  // lo compartió el usuario a propósito
         private const val MAX_INTENTOS = 6
 
         /** soloPropuesta = true ignora el modo elegido y nunca confirma (lo usa el botón de prueba). */
         fun encolar(ctx: Context, id: String, texto: String, soloPropuesta: Boolean = false) {
+            encolarDatos(ctx, workDataOf(K_ID to id, K_TEXTO to texto, K_SOLO_PROPUESTA to soloPropuesta), id)
+        }
+
+        /** Comprobante compartido desde otra app: imagen (JPEG temporal) o texto. */
+        fun encolarComprobante(ctx: Context, id: String, rutaImagen: String?, texto: String?) {
+            val datos = if (rutaImagen != null) workDataOf(K_ID to id, K_IMAGEN to rutaImagen, K_COMPARTIDO to true)
+            else workDataOf(K_ID to id, K_TEXTO to texto, K_COMPARTIDO to true)
+            encolarDatos(ctx, datos, id)
+        }
+
+        private fun encolarDatos(ctx: Context, datos: androidx.work.Data, id: String) {
             val pedido = OneTimeWorkRequestBuilder<EnviarWorker>()
-                .setInputData(workDataOf(K_ID to id, K_TEXTO to texto, K_SOLO_PROPUESTA to soloPropuesta))
+                .setInputData(datos)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
