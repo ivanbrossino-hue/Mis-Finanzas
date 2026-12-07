@@ -781,6 +781,11 @@
           <input type="range" id="asVel" min="0.75" max="1.5" step="0.25" value="1" aria-label="Velocidad de reproducción">
           <div class="as-escala"><span>0,75×</span><span>1×</span><span>1,25×</span><span>1,5×</span></div>
         </div>
+        <div class="as-fila col"><b>Pausa antes de responder</b><small style="margin-top:-6px">Cuánto silencio espera el asistente antes de contestarte. Si te corta, elegí una más larga.</small>
+          <div class="as-seg" id="asPausa" role="radiogroup" aria-label="Pausa antes de responder">
+            <button type="button" role="radio" data-v="corta">Corta</button><button type="button" role="radio" data-v="normal">Normal</button><button type="button" role="radio" data-v="larga">Larga</button>
+          </div>
+        </div>
         <div class="as-fila"><span class="grow"><b>Interrumpir hablando</b><small>Cortar al asistente cuando empezás a hablar (mejor con auriculares)</small></span><button class="sw" id="asSwInterrumpir" type="button" role="switch" aria-checked="true" aria-label="Interrumpir hablando"><span></span></button></div>
       </div>
       <div class="as-grupo">Historial</div>
@@ -813,9 +818,9 @@
 <script src="asistente-avatar.js?v=1"></script>
 <script src="asistente-datos.js?v=1"></script>
 <script src="asistente-adjuntos.js?v=1"></script>
-<script src="app.js?v=52"></script>
+<script src="app.js?v=53"></script>
 <script src="asistente-chat.js?v=1"></script>
-<script src="asistente.js?v=8"></script>
+<script src="asistente.js?v=9"></script>
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js'); });

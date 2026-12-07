@@ -40,6 +40,10 @@
   var reconocimiento = null;
   var textoFinal = '', textoParcial = '';
   var sinHabla = 0;             // veces seguidas que escuchó y nadie habló
+  var acumulado = '';           // lo ya dictado en reinicios del reconocimiento dentro de la misma frase
+  var temporizadorPausa = null; // espera de silencio antes de mandar lo dictado
+  var topeDictado = null;       // corte de seguridad de un dictado larguísimo
+  var cerrandoDictado = false;  // se pidió terminar (silencio, toque o tope): no reiniciar el reconocimiento
   var aviso = null;             // mensaje puntual (error, aviso) hasta el próximo cambio real
   var textoIAVivo = '';         // lo que la IA va escribiendo (para la leyenda y la transcripción)
   var medidorMic = null;        // { nivel(), cerrar() } mientras se escucha o se vigila una interrupción
@@ -81,7 +85,7 @@
     }
     var leyenda = $('orbText');
     if (leyenda) {
-      var l = est === 'listening' ? (textoFinal + ' ' + textoParcial).trim() : (est === 'speaking' || est === 'thinking') ? (est === 'speaking' ? textoIAVivo : leyendaUsuario) : '';
+      var l = est === 'listening' ? textoDictado() : (est === 'speaking' || est === 'thinking') ? (est === 'speaking' ? textoIAVivo : leyendaUsuario) : '';
       if (est === 'idle' && !aviso && leyendaUsuario) l = leyendaUsuario;
       leyenda.textContent = l || '';
       leyenda.classList.toggle('vacio', !l);
@@ -127,28 +131,60 @@
   function cerrarMedidor() { if (medidorMic) { medidorMic.cerrar(); medidorMic = null; } }
 
   // ---------- Reconocimiento de voz ----------
-  function iniciarMic() {
+  // Cuánto silencio hay que dejar para que el asistente entienda que terminaste (preferencia "pausa")
+  var PAUSAS = { corta: 1800, normal: 3000, larga: 4800 };
+  function esperaSilencio(texto) {
+    var base = PAUSAS[MF.prefs().pausa] || PAUSAS.normal;
+    // Si la frase quedó colgada ("...y", "...porque", coma, puntos suspensivos) se espera más: seguramente sigas hablando
+    var t = (texto || '').trim().toLowerCase();
+    var colgada = /(,|\.\.\.|…)$/.test(t) || /(^|\s)(y|o|e|u|pero|porque|que|como|con|sin|para|por|de|del|la|el|los|las|un|una|en|a|al|mi|me|se|si|cuando|donde|entonces|y también|más|menos|es|son|fue|tengo|quiero|gasté|gaste)$/.test(t);
+    return base + (colgada ? 1800 : 0);
+  }
+  function limpiarTemporizadores() {
+    if (temporizadorPausa) { clearTimeout(temporizadorPausa); temporizadorPausa = null; }
+    if (topeDictado) { clearTimeout(topeDictado); topeDictado = null; }
+  }
+  // Une el texto ya dictado con lo nuevo sin repetir (algunos Android devuelven cada resultado acumulado)
+  function unir(a, b) {
+    a = (a || '').trim(); b = (b || '').trim();
+    if (!a) return b; if (!b) return a;
+    if (b.toLowerCase().indexOf(a.toLowerCase()) === 0) return b;
+    return a + ' ' + b;
+  }
+  function textoDictado() { return unir(acumulado, unir(textoFinal, textoParcial)); }
+  function terminarDictado() {   // llegó el silencio: se corta el reconocimiento y onend manda lo dicho
+    cerrandoDictado = true; limpiarTemporizadores();
+    if (reconocimiento) { try { reconocimiento.stop(); } catch (e) {} }
+  }
+
+  // continuacion = true: el navegador cortó el reconocimiento solo, pero todavía se está dentro de la misma frase
+  function iniciarMic(continuacion) {
     if (!SR) { MF.toast('Tu navegador no permite dictado por voz.'); mostrarVista('chat'); return; }
-    if (micActivo || esperandoIA || MF.estaEnviando() || silenciado) return;
-    cancelarAudio();
-    desbloquearAudio();
-    textoFinal = ''; textoParcial = ''; leyendaUsuario = '';
-    aviso = null;
+    if (micActivo || (!continuacion && (esperandoIA || MF.estaEnviando() || silenciado))) return;
+    if (!continuacion) { cancelarAudio(); desbloquearAudio(); acumulado = ''; cerrandoDictado = false; limpiarTemporizadores(); leyendaUsuario = ''; aviso = null; }
+    textoFinal = ''; textoParcial = '';
     var rec = new SR();
     rec.lang = 'es-AR';
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;   // no corta al primer respiro: la pausa la decidimos nosotros (esperaSilencio)
     rec.onstart = function () { micActivo = true; refrescarOrbe(); abrirMedidor(); };
     rec.onresult = function (e) {
       var fin = '', parc = '';
       for (var i = 0; i < e.results.length; i++) {
-        if (e.results[i].isFinal) fin += e.results[i][0].transcript;
-        else parc += e.results[i][0].transcript;
+        if (e.results[i].isFinal) fin = unir(fin, e.results[i][0].transcript);
+        else parc = unir(parc, e.results[i][0].transcript);
       }
       textoFinal = fin; textoParcial = parc;
       if (avatar) avatar.pulso(0.65);   // actividad real de voz: el avatar reacciona aunque no haya medidor de volumen
       sinHabla = 0;
       refrescarOrbe(); pintarTranscripcion();
+      // Cada vez que se oye algo se reinicia la espera: solo se manda tras un silencio de verdad
+      var todo = textoDictado();
+      if (todo) {
+        if (temporizadorPausa) clearTimeout(temporizadorPausa);
+        temporizadorPausa = setTimeout(terminarDictado, esperaSilencio(todo));
+        if (!topeDictado) topeDictado = setTimeout(terminarDictado, 90000);
+      }
     };
     rec.onerror = function (e) {
       var err = e && e.error;
@@ -161,8 +197,14 @@
       micActivo = false;
       reconocimiento = null;
       cerrarMedidor();
-      var dicho = (textoFinal || textoParcial).trim();
+      acumulado = unir(acumulado, unir(textoFinal, textoParcial));
       textoFinal = ''; textoParcial = '';
+      var dicho = acumulado.trim();
+      // El navegador cortó solo (suele pasar tras unos segundos callado) pero todavía no pasó la pausa: se sigue escuchando, no se manda a medias
+      if (dicho && !cerrandoDictado && !aviso && sesionVoz && !silenciado && vistaActual === 'voz' && temporizadorPausa) {
+        try { iniciarMic(true); return; } catch (e) { /* si no se puede seguir, se manda lo que hay */ }
+      }
+      limpiarTemporizadores(); cerrandoDictado = false; acumulado = '';
       if (dicho && vistaActual === 'voz') enviarDictado(dicho);
       else {
         refrescarOrbe();
@@ -174,14 +216,15 @@
       }
     };
     reconocimiento = rec;
-    try { rec.start(); } catch (e) { reconocimiento = null; micActivo = false; refrescarOrbe(); }
+    try { rec.start(); } catch (e) { reconocimiento = null; micActivo = false; refrescarOrbe(); if (continuacion) throw e; }
   }
 
   // descartar = true cuando se cierra la vista: no se manda lo que se alcanzó a decir
   function detenerMic(descartar) {
-    if (!reconocimiento) return;
-    if (descartar) { textoFinal = ''; textoParcial = ''; try { reconocimiento.onend = null; reconocimiento.abort(); } catch (e) {} reconocimiento = null; micActivo = false; cerrarMedidor(); refrescarOrbe(); }
-    else { try { reconocimiento.stop(); } catch (e) {} }
+    limpiarTemporizadores();
+    if (!reconocimiento) { if (descartar) { acumulado = ''; textoFinal = ''; textoParcial = ''; cerrandoDictado = false; } return; }
+    if (descartar) { acumulado = ''; textoFinal = ''; textoParcial = ''; cerrandoDictado = false; try { reconocimiento.onend = null; reconocimiento.abort(); } catch (e) {} reconocimiento = null; micActivo = false; cerrarMedidor(); refrescarOrbe(); }
+    else { cerrandoDictado = true; try { reconocimiento.stop(); } catch (e) {} }   // toque del usuario: manda ya, sin esperar el silencio
   }
 
   function enviarDictado(texto) {
@@ -626,7 +669,7 @@
           ? '<div class="avt-msg user"><div>' + MD.escapar(m.texto).replace(/\n/g, '<br>') + '</div></div>'
           : '<div class="avt-msg ia">' + MD.render(textoLimpio(m)) + '</div>';
       }).join('');
-      var dicho = (textoFinal + ' ' + textoParcial).trim();
+      var dicho = textoDictado();
       if (micActivo && dicho) html += '<div class="avt-msg user parcial"><div>' + MD.escapar(dicho) + '</div></div>';
       if (MF.estaEnviando()) html += '<div class="avt-msg ia live">' + (textoIAVivo ? MD.render(textoIAVivo) : '<span class="avt-puntos"><i></i><i></i><i></i></span>') + '</div>';
       if (!html) html = '<p class="avt-vacio">Lo que hablen va a aparecer acá.</p>';
@@ -697,7 +740,7 @@
   // ---------- API para app.js y asistente-chat.js ----------
   function reiniciarBanderas() {
     esperandoIA = false; hablando = false; hablandoMuestra = false; micActivo = false; silenciado = false; sinHabla = 0;
-    aviso = null; textoIAVivo = ''; leyendaUsuario = ''; textoFinal = ''; textoParcial = ''; cortadoPorUsuario = false;
+    aviso = null; textoIAVivo = ''; leyendaUsuario = ''; textoFinal = ''; textoParcial = ''; acumulado = ''; cerrandoDictado = false; limpiarTemporizadores(); cortadoPorUsuario = false;
   }
   window.MFAsis = {
     pintarUso: pintarUso,

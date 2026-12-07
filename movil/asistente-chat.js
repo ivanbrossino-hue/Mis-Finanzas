@@ -291,6 +291,9 @@
     Array.prototype.forEach.call(document.querySelectorAll('#asLongitud button'), function (b) {
       var on = b.getAttribute('data-v') === p.longitud; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
     });
+    Array.prototype.forEach.call(document.querySelectorAll('#asPausa button'), function (b) {
+      var on = b.getAttribute('data-v') === (p.pausa || 'normal'); b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
     function sw(id, v) { var e = $(id); e.classList.toggle('on', !!v); e.setAttribute('aria-checked', v ? 'true' : 'false'); }
     sw('asSwTarjetas', p.tarjetas); sw('asSwHablar', MF.vozActivada()); sw('asSwInterrumpir', p.interrumpir);
     $('asVel').value = p.velocidad; $('asVelVal').textContent = String(p.velocidad).replace('.', ',') + (String(p.velocidad).indexOf('.') === -1 ? ',0' : '') + '×';
@@ -499,6 +502,7 @@
     if ($('vAjustesBtn')) $('vAjustesBtn').onclick = abrirAjustes;
     $('asAjCerrar').onclick = function () { cerrarHoja($('asAjBack')); };
     $('asAjBack').addEventListener('click', function (e) { if (e.target === this) cerrarHoja(this); });
+    $('asPausa').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (b) { MF.setPrefs({ pausa: b.getAttribute('data-v') }); pintarAjustes(); } });
     $('asLongitud').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (b) { MF.setPrefs({ longitud: b.getAttribute('data-v') }); pintarAjustes(); } });
     $('asSwTarjetas').onclick = function () { MF.setPrefs({ tarjetas: !MF.prefs().tarjetas }); pintarAjustes(); };
     $('asSwHablar').onclick = function () { MF.setVozActivada(!MF.vozActivada()); pintarAjustes(); };

@@ -389,7 +389,7 @@
   // Preferencias del asistente (de este dispositivo)
   var ASIS_PREFS_KEY = 'misFinanzas_asisPrefs';
   var asisPrefs = (function () {
-    var p = { longitud: 'equilibrada', tarjetas: true, velocidad: 1, interrumpir: true };
+    var p = { longitud: 'equilibrada', tarjetas: true, velocidad: 1, interrumpir: true, pausa: 'normal' };
     try { var g = JSON.parse(localStorage.getItem(ASIS_PREFS_KEY) || 'null'); if (g) Object.keys(p).forEach(function (k) { if (g[k] !== undefined) p[k] = g[k]; }); } catch (e) {}
     return p;
   })();
