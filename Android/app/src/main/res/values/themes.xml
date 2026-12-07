@@ -23,4 +23,12 @@
         <item name="android:activityCloseEnterAnimation">@android:anim/fade_in</item>
         <item name="android:activityCloseExitAnimation">@anim/cerrar_sale</item>
     </style>
+
+    <!-- Pantalla invisible que recibe lo que se comparte (no se ve nada: solo avisos) -->
+    <style name="Theme.Transparente" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>
