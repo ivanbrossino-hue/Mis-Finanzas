@@ -1752,7 +1752,7 @@
     cargarPendientes().then(function (lista) {
       var cuerpo;
       if (!lista.length) {
-        cuerpo = '<p class="empty-hint">No hay nada pendiente 🎉<br>Acá aparecen los pagos que detectó tu celular para que los confirmes.</p>';
+        cuerpo = '<p class="empty-hint">No hay nada pendiente 🎉<br>Acá aparecen los pagos que detectó tu celular y los de Mercado Pago que todavía no cargaste.</p>';
       } else {
         cuerpo = lista.map(function (p) {
           var esIng = p.tipo === 'ingreso';
@@ -1768,12 +1768,15 @@
             (esIng ? '' : '<div class="pend-sel"><select class="pCat" aria-label="Categoría">' + (p.categoria_sugerida ? '' : '<option value="">Elegí una categoría…</option>') + opcCat + '</select>' +
               '<select class="pFila" aria-label="Fila">' + opcionesFilaPend(p.categoria_sugerida || '', mk, p.fila_sugerida) + '</select></div>' +
               '<input type="text" class="pNota" maxlength="80" placeholder="Nota (opcional): qué compraste" aria-label="Nota" style="width:100%;margin-top:6px">') +
-            '<div class="pend-acc"><button type="button" class="chip" data-pend="ignorar">Ignorar</button><button type="button" class="chip lc-ok" data-pend="registrar">Registrar</button></div></div>';
+            '<div class="pend-acc">' + (p.origen === 'mercadopago' && p.contraparte ? '<button type="button" class="chip" data-pend="interna" title="Plata que se mueve entre ustedes: no es un gasto">Entre nosotros</button>' : '') +
+            '<button type="button" class="chip" data-pend="ignorar">Ignorar</button><button type="button" class="chip lc-ok" data-pend="registrar">Registrar</button></div></div>';
         }).join('');
       }
       abrirModal('<h3>Pendientes de confirmar</h3><p class="sub">Revisá la categoría y registrá, o ignorá lo que no sea un gasto tuyo.</p><div class="pend-lista">' + cuerpo + '</div>' +
-        '<div class="modal-actions"><button class="btn btn-ghost" id="pendCerrar">Cerrar</button></div>');
+        '<div class="modal-actions"><button class="btn btn-ghost" id="pendRevisarMP" title="Mira los últimos 30 días y te sugiere lo que no está cargado. No registra nada solo.">Revisar Mercado Pago</button>' +
+        '<button class="btn btn-ghost" id="pendCerrar">Cerrar</button></div>');
       document.getElementById('pendCerrar').onclick = cerrarModal;
+      document.getElementById('pendRevisarMP').onclick = revisarMercadoPagoAhora;
       if (foco) {
         var el = document.querySelector('.pend-item[data-pid="' + String(foco).replace(/[^a-z0-9-]/gi, '') + '"]');
         if (el) { el.style.outline = '2px solid var(--accent, #7aa2ff)'; el.style.borderRadius = '12px'; setTimeout(function () { el.scrollIntoView({ block: 'center' }); }, 60); }
@@ -1803,12 +1806,60 @@
       };
     });
   }
+  // Lee el mensaje real de error de gasto-rapido ({error, mensaje}) en vez del genérico de supabase-js
+  function mensajeErrorFuncion(error, porDefecto) {
+    return (async function () {
+      try {
+        if (error && error.context && typeof error.context.json === 'function') {
+          var body = await error.context.json();
+          if (body && body.mensaje) return String(body.mensaje);
+        }
+      } catch (e) {}
+      return porDefecto;
+    })();
+  }
+  // "Revisar Mercado Pago": mira los últimos 30 días y deja en Pendientes lo que no está cargado. No registra nada.
+  function revisarMercadoPagoAhora() {
+    var btn = document.getElementById('pendRevisarMP');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'Revisando…';
+    sbClient.functions.invoke('gasto-rapido/mp-revisar', { body: {} }).then(function (res) {
+      if (res.error) {
+        return mensajeErrorFuncion(res.error, 'No se pudo revisar Mercado Pago. Probá de nuevo en un rato.').then(function (m) {
+          toast(m); btn.disabled = false; btn.textContent = 'Revisar Mercado Pago';
+        });
+      }
+      var r = res.data || {};
+      var partes = [];
+      partes.push(r.nuevos ? (r.nuevos === 1 ? '1 pago sin cargar' : r.nuevos + ' pagos sin cargar') : 'No falta nada');
+      if (r.ya_cargados) partes.push(r.ya_cargados + ' ya estaban cargados');
+      if (r.entre_ustedes) partes.push(r.entre_ustedes + (r.entre_ustedes === 1 ? ' transferencia' : ' transferencias') + ' entre ustedes');
+      toast(partes.join(' · '));
+      modalPendientes();
+    });
+  }
+  // "Entre nosotros": esa transferencia es plata que se mueve entre ustedes. Se oculta y las próximas con esa cuenta no se sugieren.
+  function marcarPendienteInterna(p) {
+    confirmar('¿Es plata que se mueve entre ustedes (por ejemplo, una transferencia a tu pareja)?<br>No se registra como gasto y las próximas transferencias con esa misma cuenta ya no se van a sugerir.', function () {
+      sbClient.functions.invoke('gasto-rapido/mp-interna', { body: { id: p.id } }).then(function (res) {
+        if (res.error) {
+          return mensajeErrorFuncion(res.error, 'No se pudo marcar. Probá de nuevo.').then(function (m) { toast(m); modalPendientes(p.id); });
+        }
+        var ocultas = (res.data && res.data.ocultas) || [p.id];
+        pendientesCache = pendientesCache.filter(function (x) { return ocultas.indexOf(x.id) === -1; });
+        actualizarBadgePendientes(pendientesCache.length);
+        toast(ocultas.length > 1 ? 'Listo: oculté ' + ocultas.length + ' transferencias entre ustedes' : 'Listo: no cuenta como gasto');
+        modalPendientes();
+      });
+    }, 'Sí, es entre nosotros');
+  }
   function pendienteClick(e) {
     var b = e.target.closest('[data-pend]');
     if (!b) return;
     var it = b.closest('.pend-item');
     var p = pendientesCache.filter(function (x) { return x.id === it.getAttribute('data-pid'); })[0];
     if (!p) return;
+    if (b.getAttribute('data-pend') === 'interna') { if (!it.getAttribute('data-ocupado')) marcarPendienteInterna(p); return; }
     if (b.getAttribute('data-pend') === 'ignorar') resolverPendiente(p, it, null);
     else {
       var catSel = it.querySelector('.pCat');
@@ -5104,6 +5155,7 @@
       if (d.tipo !== 'abrir' || !d.url) return;
       var q = new URLSearchParams(String(d.url).split('?')[1] || '');
       if (q.get('pendiente')) abrirPendienteDesdeAviso(q.get('pendiente'), q.get('nota') === '1');
+      else if (q.get('pendientes')) modalPendientes();
     });
   }
   function manejarAccesoDirecto() {
@@ -5114,6 +5166,11 @@
       var pn = params.get('nota') === '1';
       history.replaceState(null, '', location.pathname);
       setTimeout(function () { abrirPendienteDesdeAviso(pend, pn); }, 1200);   // respiro para que termine el login
+      return;
+    }
+    if (params.get('pendientes')) {      // aviso de la revisión diaria de Mercado Pago
+      history.replaceState(null, '', location.pathname);
+      setTimeout(function () { modalPendientes(); }, 1200);
       return;
     }
     var accion = params.get('accion');
