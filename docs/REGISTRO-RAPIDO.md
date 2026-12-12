@@ -258,3 +258,21 @@ Secretos: `MP_ACCESS_TOKEN`, `MP_EMAIL`, `CRON_SECRET` (+ `MP_AUTO`, `MP_DIAS`).
 - El token nunca está en la base, en el repo ni en el navegador; solo en *Edge Functions → Secrets* (`MP_ACCESS_TOKEN`). Se valida el formato antes de usarlo. Interruptor de emergencia: `MP_ACTIVO=false`.
 - La cuenta de la otra persona se guarda como hash, no como número. Auditoría en `mp_sync_log` (sin montos ni nombres, 60 días). Los datos de la app van cifrados en tránsito (TLS) y en reposo (Supabase), con RLS por proyecto.
 - **Avisos push** por cada pago nuevo: si no conoce el comercio pregunta la categoría; si ya lo conoce y está `MP_AUTO=true`, lo registra y pregunta si querés agregar una nota; si no, pide confirmar con la categoría sugerida. Requiere las claves VAPID ya configuradas. En iPhone funciona con la PWA instalada; el APK de Android no recibe Web Push.
+
+### Mercado Pago: revisión de 30 días (sugerir lo que falta)
+- **Qué hace**: `POST /gasto-rapido/mp-sync?revision=1` (cron diario, 9:00 de Argentina) y `POST /gasto-rapido/mp-revisar`
+  (botón **Revisar Mercado Pago** en Pendientes, con la sesión de Google; dueño o editor; una vez cada 2 minutos) leen
+  los últimos 30 días de las dos cuentas (hasta 300 pagos por cuenta) y dejan en Pendientes **solo lo que no está cargado**.
+  **Nunca registran nada**, aunque `MP_AUTO=true`: sugieren la categoría si conocen el comercio y vos elegís Registrar o Ignorar.
+  Avisan una sola vez ("N pagos de Mercado Pago sin cargar"), no un aviso por pago.
+- **Qué cuenta como ya cargado**: algo en la app del mismo tipo, por casi el mismo monto (hasta $1 o 1 % de diferencia) y
+  de hasta 3 días antes o después (ingresos sin fecha: del mismo mes). Cada registro de la app tapa un solo pago (dos cafés
+  iguales y uno cargado → sugiere el otro). No se guarda: si borrás el registro, el pago vuelve a sugerirse. El cron de cada
+  minuto usa la misma regla (evita duplicar con el detector de Android o el atajo).
+- **Lo ya resuelto** (registrado o ignorado) no se vuelve a sugerir: misma huella por pago de siempre.
+- **Plata entre ustedes**: lo que va de la cuenta de `MP_ACCESS_TOKEN` a la de `MP_ACCESS_TOKEN_2` (o al revés) no se sugiere
+  ni como gasto ni como ingreso: queda guardado con `interna = true`, `estado = 'ignorado'`. Si tu pareja recibe en otra cuenta
+  (otro banco), el botón **Entre nosotros** de esa transferencia (`POST /gasto-rapido/mp-interna {id}`) guarda la cuenta
+  (como hash `mpc_…`, en `mp_contrapartes_internas`) y oculta las pendientes con esa misma cuenta; las próximas ya no se sugieren.
+  Solo se ofrece en transferencias (`money_transfer`), nunca en pagos a comercios.
+- SQL: `nube/18-mercadopago-revision.sql` (correr **antes** de redesplegar la función). Pruebas: `node tests/mp-revision.test.js`.
