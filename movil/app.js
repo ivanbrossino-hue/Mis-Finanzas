@@ -1105,13 +1105,23 @@
   function deshacerCambiosChat(m, silencioso) {
     if (!m || !m.snap) { if (!silencioso) toast('Ya no se puede deshacer ese cambio.'); return false; }
     var chats = estado.chats;
-    try { estado = JSON.parse(m.snap); } catch (e) { if (!silencioso) toast('No pude deshacer.'); return false; }
+    try {
+      var antes = JSON.parse(m.snap);
+      if (m.despues && window.MFSync) {
+        // Fusión de tres vías: base = cómo quedó tras el asistente, "local" = cómo estaba antes, remoto = lo de ahora.
+        // Así se revierte solo lo que hizo el asistente y se conserva lo que cargaron después (vos, tu pareja, Mercado Pago, el atajo).
+        estado = window.MFSync.merge(JSON.parse(m.despues), antes, estado);
+      } else {
+        estado = antes;
+      }
+    } catch (e) { if (!silencioso) toast('No pude deshacer.'); return false; }
     estado.chats = chats;
     if (!estado.deudas) estado.deudas = [];
     if (!estado.catNombres) estado.catNombres = {};
     if (!estado.presupuestos) estado.presupuestos = {};
     if (!estado.meses[mesActivo]) mesActivo = asegurarMesActual();
     m.snap = null;
+    m.despues = null;
     m.deshecho = true;
     renderListaCompra();
     (m.cards || []).forEach(function (c) {
@@ -1280,6 +1290,8 @@
       // Pagos de deudas que pidió el usuario (registrarPago/revertirPago guardan y redibujan solos)
       var pagosLineas = aplicarPagosDeudasChat(datos.pagosDeudas);
       if (hayCambios) { guardar(); render(false); }
+      // Foto DESPUÉS de aplicar: Deshacer revierte solo la diferencia antes→después, sin tocar lo que se cargó luego
+      var snapDespues = hayCambios ? JSON.stringify(estado) : null;
       // Progreso contra presupuesto: una línea por cada categoría distinta que
       // se acaba de registrar (o que se acaba de fijar), solo si tiene tope.
       var categoriasParaProgreso = registrados.map(function (it) { return it.categoria; });
@@ -1303,10 +1315,10 @@
       var visual = null;
       if (asisPrefs.tarjetas && datos.visual && !hayCambios) { try { visual = datosVisualChat(datos.visual); } catch (e) { visual = null; } }
       // Solo se puede deshacer lo último que hizo el asistente (la foto vieja ya no sirve)
-      chatHistorial.forEach(function (h) { if (h.snap) h.snap = null; });
+      chatHistorial.forEach(function (h) { if (h.snap) { h.snap = null; h.despues = null; } });
       // `cards`, `snap` y `seguimientos` viven solo en memoria: no cambian el modelo de datos
       chatHistorial.push({ id: nuevoId(), rol: 'assistant', texto: textoMostrado, textoIA: textoIA, origen: modo, visual: visual || undefined,
-        cards: tarjetas.length ? tarjetas : undefined, snap: snap || undefined, seguimientos: visual ? seguimientosChat(visual) : undefined, nuevo: true });
+        cards: tarjetas.length ? tarjetas : undefined, snap: snap || undefined, despues: snapDespues || undefined, seguimientos: visual ? seguimientosChat(visual) : undefined, nuevo: true });
       chatPersistirLog();
       emitirChat('enviando', false); emitirChat('parcial', ''); emitirChat('mensajes');
       renderListaCompra();
@@ -2344,8 +2356,11 @@
         if (res.error || !res.data || res.data.rev === cuentaRev) return;
         var ae = document.activeElement;
         if (ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;
+        var revAlPedir = cuentaRev;
         sbClient.from('proyectos').select('data,rev').eq('id', miProyectoId).single().then(function (res2) {
           if (res2.error || !res2.data || guardandoCuenta) return;
+          // Si mientras se bajaba se guardó algo (cambió el rev conocido), esta copia ya es vieja: se descarta
+          if (cuentaRev !== revAlPedir) return;
           var remoto = res2.data.data;
           var sucio = hayCambiosSinSubir();
           // Con cambios locales todavía sin subir se fusiona (no se tiran); si no, se toma lo remoto tal cual
@@ -3502,7 +3517,8 @@
       });
       amtEl.addEventListener('focus', function () {
         var num = evalMonto(amtEl.value);
-        amtEl.value = num ? String(num) : '';
+        // Con coma decimal (formato argentino): con punto, evalMonto lo tomaba como separador de miles y 1500.5 pasaba a 15005
+        amtEl.value = num ? String(num).replace('.', ',') : '';
         amtEl.select();
       });
       amtEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') amtEl.blur(); });
@@ -4863,7 +4879,8 @@
     }
     return parseNum(txt);
   }
-  function formatInput(n) { return (Math.round(Number(n) || 0)).toLocaleString('es-AR'); }
+  // Hasta 2 decimales: si se redondeaba, editar y guardar un monto con centavos lo cambiaba sin avisar
+  function formatInput(n) { return (Number(n) || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
   function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
   function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
 

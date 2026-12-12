@@ -252,6 +252,23 @@ function sumarGasto(e, filaId, monto, movId, extra = {}) {   // lo que hace regi
     assert.equal(r.meses['2026-10'].gastos[0].nombre, 'Alquiler local');
   });
 
+  await prueba('11. Deshacer del asistente revierte solo lo suyo y conserva lo que se cargó después', async () => {
+    // Igual que deshacerCambiosChat: merge(despues, antes, ahora)
+    const antes = estadoBase();
+    const despues = clone(antes);                       // el asistente sumó 3000 y borró el ingreso
+    sumarGasto(despues, 'g2', 3000, 'mIA');
+    despues.meses['2026-10'].ingresos = [];
+    const ahora = clone(despues);                       // después tu pareja cargó 5000 y Mercado Pago 800
+    sumarGasto(ahora, 'g2', 5000, 'mPareja');
+    sumarGasto(ahora, 'g3', 800, 'mMP');
+    const r = merge(despues, antes, ahora).meses['2026-10'];
+    const ids = r.movimientos.map((m) => m.id).sort();
+    assert.deepEqual(ids, ['m0', 'mMP', 'mPareja'], 'se va solo lo del asistente');
+    assert.equal(r.gastos.find((g) => g.id === 'g2').monto, 15000, '10000 + 5000 de la pareja (sin los 3000 del asistente)');
+    assert.equal(r.gastos.find((g) => g.id === 'g3').monto, 5800);
+    assert.equal(r.ingresos.length, 1, 'vuelve el ingreso que borró el asistente');
+  });
+
   console.log(`\n${ok} bien, ${fallos} con falla`);
   process.exit(fallos ? 1 : 0);
 })();
