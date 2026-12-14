@@ -1,0 +1,25 @@
+name: Compilar APK
+# Compila el APK de Android en GitHub (solo al subir a esta rama). El APK queda como archivo
+# descargable de la ejecución ("MisFinanzas-apk"). Firma: clave de debug de GitHub, no la de tu PC.
+on:
+  push:
+    branches: [claude/apk-compilar]
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar
+        working-directory: Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MisFinanzas-apk
+          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
