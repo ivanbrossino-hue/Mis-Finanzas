@@ -236,6 +236,14 @@
     return out;
   }
 
+  // Primer nombre de quien usa la app (si hay cuenta). Se guarda en cada compra cargada desde acá.
+  function nombreCortoUsuario() {
+    if (!miUsuario) return null;
+    var meta = miUsuario.user_metadata || {};
+    var n = String(meta.full_name || meta.name || (miUsuario.email || '').split('@')[0] || '').trim().split(/\s+/)[0];
+    return n || null;
+  }
+
   // Busca (o crea, vacía) la fila de gastos de una categoría. sel = { id } para una fila existente o
   // { nombre } para una por nombre (si no existe se crea, como fila variable que arranca en 0 cada mes).
   function resolverFila(m, categoria, sel) {
@@ -278,7 +286,10 @@
       else { acc = { id: uid(), categoria: categoria, nombre: accName, monto: monto, bot: true }; m.gastos.push(acc); }
     }
     revisarGastoInusual(categoria, monto);
-    m.movimientos.push(Object.assign({ id: uid(), fecha: fecha || isoHoyApp(), categoria: categoria, filaId: acc.id, fila: acc.nombre, monto: monto, nota: nota || null, items: items || null }, extra || {}));
+    var base = { id: uid(), fecha: fecha || isoHoyApp(), categoria: categoria, filaId: acc.id, fila: acc.nombre, monto: monto, nota: nota || null, items: items || null };
+    var quien = nombreCortoUsuario();
+    if (quien) base.por = quien; // quién lo cargó (para filtrar el Historial por persona)
+    m.movimientos.push(Object.assign(base, extra || {}));
     revisarPresupuesto(categoria);
     ultimaAccionDescripcion = 'agregó un gasto de ' + fmt(monto) + ' en ' + getCatNombre(categoria);
     return acc;
@@ -3888,6 +3899,46 @@
   }
 
   // ---- Página de Historial (movimientos de todos los meses, con filtros) ----
+  var histLimite = 80; // filas que se dibujan de entrada; "Ver más" suma de a 80
+  var ORIGEN_LABEL = { 'atajo-ios': 'Atajo iPhone', 'mercadopago': 'Mercado Pago', 'android-notif': 'Android', 'detector-android': 'Android', 'manual': 'App', '': 'App' };
+  function origenDe(mv) { var o = mv.origen || ''; return Object.prototype.hasOwnProperty.call(ORIGEN_LABEL, o) ? ORIGEN_LABEL[o] : o; }
+
+  // Todo lo que pasó por la plata: compras + ingresos + cuotas pagadas + lo cargado a mano en Gastos
+  // (fijos como el alquiler). Solo hasta el mes actual: los meses futuros traen filas fijas copiadas.
+  function registrosHistorial() {
+    var out = todosLosMovimientos().map(function (r) { r.tipo = 'compra'; return r; });
+    var hoyK = mesActualKey();
+    mesesOrdenados().forEach(function (k) {
+      if (k > hoyK) return;
+      var m = estado.meses[k];
+      (m.ingresos || []).forEach(function (i) {
+        if (!(Number(i.monto) > 0)) return;
+        out.push({ tipo: 'ingreso', mesKey: k, mv: { id: i.id, fecha: i.fecha || '', nombre: i.nombre || 'Ingreso', monto: Number(i.monto) } });
+      });
+      var pagos = m.deudasPagadas || {};
+      Object.keys(pagos).forEach(function (id) {
+        var d = estado.deudas.find(function (x) { return x.id === id; });
+        var monto = Number(pagos[id] && pagos[id].monto) || (d ? Number(d.cuotaMensual) || 0 : 0);
+        out.push({ tipo: 'cuota', mesKey: k, mv: { id: 'pago-' + id, fecha: (pagos[id] && pagos[id].fecha) || '', nombre: d ? d.nombre : 'Cuota', monto: monto } });
+      });
+      // Filas de Gastos que no son la acumuladora de la categoría: se muestra lo que no figura ya como compra
+      var porFila = {};
+      (m.movimientos || []).forEach(function (mv) { porFila[mv.filaId] = (porFila[mv.filaId] || 0) + (Number(mv.monto) || 0); });
+      (m.gastos || []).forEach(function (g) {
+        if (g.bot || g.nombre === nombreAcumulador(g.categoria)) return;
+        var resto = (Number(g.monto) || 0) - (porFila[g.id] || 0);
+        if (resto <= 0) return;
+        out.push({ tipo: 'fijo', mesKey: k, mv: { id: g.id, fecha: g.fecha || '', nombre: g.nombre || 'Gasto', categoria: g.categoria, monto: resto } });
+      });
+    });
+    out.forEach(function (r) { r.orden = r.mv.fecha || (r.mesKey + '-00'); });
+    out.sort(function (a, b) {
+      if (a.orden !== b.orden) return a.orden < b.orden ? 1 : -1;
+      return (b.seq || 0) - (a.seq || 0);
+    });
+    return out;
+  }
+
   function poblarFiltrosHistorial() {
     var selMes = document.getElementById('histFiltroMes');
     var selCat = document.getElementById('histFiltroCat');
@@ -3905,84 +3956,140 @@
       selMes.innerHTML = '<option value="">Todos los meses</option>' + metas;
       if (actual && mesesOrdenados().indexOf(actual) !== -1) selMes.value = actual;
     }
+    // Origen y persona: el filtro aparece solo si hay más de un valor para elegir
+    var origenes = {}, personas = {};
+    todosLosMovimientos().forEach(function (r) {
+      origenes[origenDe(r.mv)] = true;
+      if (r.mv.por) personas[r.mv.por] = true;
+    });
+    function armar(id, valores, todos) {
+      var sel = document.getElementById(id);
+      if (!sel) return;
+      var lista = Object.keys(valores).sort();
+      var wrap = sel.parentNode;
+      if (lista.length < 2) { wrap.style.display = 'none'; sel.value = ''; return; }
+      wrap.style.display = '';
+      var actual = sel.value;
+      sel.innerHTML = '<option value="">' + todos + '</option>' + lista.map(function (v) {
+        return '<option value="' + escapeAttr(v) + '">' + escapeHtml(v) + '</option>';
+      }).join('');
+      if (actual && lista.indexOf(actual) !== -1) sel.value = actual;
+    }
+    armar('histFiltroOrigen', origenes, 'Cargado desde…');
+    armar('histFiltroPor', personas, 'Todas las personas');
   }
 
   function renderHistorial() {
     poblarFiltrosHistorial();
     var body = document.getElementById('historialBody');
     if (!body) return;
-    var filtroMes = (document.getElementById('histFiltroMes') || {}).value || '';
-    var filtroCat = (document.getElementById('histFiltroCat') || {}).value || '';
-    var texto = ((document.getElementById('histBuscar') || {}).value || '').trim().toLowerCase();
+    function val(id) { return ((document.getElementById(id) || {}).value || ''); }
+    var filtroMes = val('histFiltroMes');
+    var filtroCat = val('histFiltroCat');
+    var filtroTipo = val('histFiltroTipo') || 'todo';
+    var filtroOrigen = val('histFiltroOrigen');
+    var filtroPor = val('histFiltroPor');
+    var texto = val('histBuscar').trim().toLowerCase();
 
-    var lista = todosLosMovimientos().filter(function (r) {
+    var lista = registrosHistorial().filter(function (r) {
       var mv = r.mv;
+      if (filtroTipo !== 'todo' && r.tipo !== filtroTipo) return false;
       if (filtroMes && r.mesKey !== filtroMes) return false;
       if (filtroCat && mv.categoria !== filtroCat) return false;
+      if ((filtroOrigen || filtroPor) && r.tipo !== 'compra') return false;
+      if (filtroOrigen && origenDe(mv) !== filtroOrigen) return false;
+      if (filtroPor && mv.por !== filtroPor) return false;
       if (texto) {
-        var hay = [mv.fila, mv.nota, mv.categoria].concat(mv.items ? mv.items.map(function (i) { return i.nombre; }) : [])
+        var hay = [mv.fila, mv.nota, mv.nombre, mv.categoria].concat(mv.items ? mv.items.map(function (i) { return i.nombre; }) : [])
           .join(' ').toLowerCase();
         if (hay.indexOf(texto) === -1) return false;
       }
       return true;
     });
 
-    // todosLosMovimientos() ya viene en orden "más reciente primero" — desde
-    // ahí solo hace falta invertir o reordenar por monto según lo elegido.
-    var orden = (document.getElementById('histOrden') || {}).value || 'reciente';
+    var orden = val('histOrden') || 'reciente';
     if (orden === 'lejana') lista.reverse();
     else if (orden === 'mayor') lista.sort(function (a, b) { return (Number(b.mv.monto) || 0) - (Number(a.mv.monto) || 0); });
     else if (orden === 'menor') lista.sort(function (a, b) { return (Number(a.mv.monto) || 0) - (Number(b.mv.monto) || 0); });
 
-    var totalFiltrado = lista.reduce(function (s, r) { return s + (Number(r.mv.monto) || 0); }, 0);
+    var salio = 0, entro = 0;
+    lista.forEach(function (r) { if (r.tipo === 'ingreso') entro += Number(r.mv.monto) || 0; else salio += Number(r.mv.monto) || 0; });
+    var resumen = [];
+    if (salio) resumen.push('salieron ' + fmt(salio));
+    if (entro) resumen.push('entraron ' + fmt(entro));
     document.getElementById('historialTotal').textContent = lista.length
-      ? (lista.length + (lista.length === 1 ? ' registro · ' : ' registros · ') + fmt(totalFiltrado))
+      ? (lista.length + (lista.length === 1 ? ' registro' : ' registros') + (resumen.length ? ' · ' + resumen.join(' · ') : ''))
       : '';
 
     if (!lista.length) {
       body.innerHTML = '<p class="empty-hint">No hay movimientos que coincidan. Cargá una compra desde <b>＋ Agregar gasto</b> o desde el bot de Telegram y aparecen acá 📲</p>';
       return;
     }
+    var hayMasPersonas = false;
+    (function () { var vistos = {}; lista.forEach(function (r) { if (r.mv.por) vistos[r.mv.por] = 1; }); hayMasPersonas = Object.keys(vistos).length > 1; })();
     function filaMovimientoHTML(r, conFecha) {
       var mv = r.mv;
+      var fechaTxt = conFecha ? ((mv.fecha ? fechaCortaApp(mv.fecha) : mesKeyLabel(r.mesKey)) + ' · ') : '';
+      if (r.tipo !== 'compra') {
+        var ing = r.tipo === 'ingreso';
+        var tile = ing
+          ? '<span class="tile ct3"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></span>'
+          : (r.tipo === 'cuota'
+            ? '<span class="tile ct8"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg></span>'
+            : tileCat(mv.categoria));
+        var tipoTxt = ing ? 'Ingreso' : (r.tipo === 'cuota' ? 'Cuota pagada' : 'Cargado en Gastos · ' + escapeHtml(getCatNombre(mv.categoria)));
+        return '<div class="hist-row hist-otro">' + tile +
+          '<div class="h-desc"><div class="rt">' + escapeHtml(mv.nombre) + '</div><div class="rs">' + fechaTxt + tipoTxt + '</div></div>' +
+          '<div class="amt' + (ing ? ' txt-ok' : '') + '">' + (ing ? '+ ' : '- ') + fmt(mv.monto) + '</div></div>';
+      }
       var desc = mv.fila || mv.nota || (mv.items && mv.items.length ? mv.items.map(function (i) { return i.nombre; }).join(', ') : 'Compra');
       var sub = [];
       if (mv.nota && mv.nota !== desc) sub.push(escapeHtml(mv.nota));
       if (mv.items && mv.items.length > 1) sub.push(escapeHtml(mv.items.map(function (i) { return i.nombre; }).join(' · ')));
       var detItems = sub.length ? '<span class="h-items">' + sub.join(' — ') + '</span>' : '';
-      var fechaTxt = conFecha ? (fechaCortaApp(mv.fecha) + ' · ') : '';
       return '<div class="hist-row" data-mv="' + mv.id + '" data-mes="' + r.mesKey + '" title="Tocá para editar" role="button" tabindex="0">' +
         tileCat(mv.categoria) +
         '<div class="h-desc"><div class="rt">' + escapeHtml(desc) + '</div><div class="rs">' + fechaTxt + escapeHtml(getCatNombre(mv.categoria)) +
-        (mv.origen ? ' <span class="via-tag" title="Registrado desde el celular">' + ico('phone', 12, 2.4) + escapeHtml(mv.dispositivo || (mv.origen === 'detector-android' ? 'Android' : 'iPhone')) + '</span>' : '') + '</div>' + detItems + '</div>' +
+        (hayMasPersonas && mv.por ? ' · ' + escapeHtml(mv.por) : '') +
+        (mv.origen ? ' <span class="via-tag" title="Registrado desde el celular">' + ico('phone', 12, 2.4) + escapeHtml(mv.dispositivo || (mv.origen === 'detector-android' ? 'Android' : origenDe(mv))) + '</span>' : '') + '</div>' + detItems + '</div>' +
         '<div class="amt">- ' + fmt(mv.monto) + '</div>' +
         '<button class="del" data-delmov="' + mv.id + '" data-delmes="' + r.mesKey + '" title="Eliminar del historial" aria-label="Eliminar movimiento">' + ico('trash', 17) + '</button></div>';
     }
+    var visibles = lista.slice(0, histLimite);
     var html = '';
     if (orden === 'reciente' || orden === 'lejana') {
-      // Agrupado por día, con el total de cada día
-      var grupos = [], porFecha = {};
-      lista.forEach(function (r) {
-        var f = r.mv.fecha || '';
-        if (!porFecha[f]) { porFecha[f] = { fecha: f, filas: [], total: 0 }; grupos.push(porFecha[f]); }
-        porFecha[f].filas.push(r);
-        porFecha[f].total += Number(r.mv.monto) || 0;
+      // Agrupado por día (lo que no tiene día, como un sueldo o el alquiler, va como "del mes")
+      var grupos = [], porClave = {};
+      visibles.forEach(function (r) {
+        var clave = r.mv.fecha || ('mes:' + r.mesKey);
+        if (!porClave[clave]) { porClave[clave] = { fecha: r.mv.fecha, mesKey: r.mesKey, filas: [], sale: 0, entra: 0 }; grupos.push(porClave[clave]); }
+        var g = porClave[clave];
+        g.filas.push(r);
+        if (r.tipo === 'ingreso') g.entra += Number(r.mv.monto) || 0; else g.sale += Number(r.mv.monto) || 0;
       });
       grupos.forEach(function (g) {
-        html += '<div class="dia-grp"><div class="dia-head sub"><span>' + etiquetaDia(g.fecha) + '</span><span>' + fmt(g.total) + '</span></div>' +
+        var tot = g.sale ? fmt(g.sale) : '+ ' + fmt(g.entra);
+        var etiqueta = g.fecha ? etiquetaDia(g.fecha) : (mesKeyLabel(g.mesKey) + ' · del mes');
+        html += '<div class="dia-grp"><div class="dia-head sub"><span>' + etiqueta + '</span><span>' + tot + '</span></div>' +
           '<div class="card hist-list">' + g.filas.map(function (r) { return filaMovimientoHTML(r, false); }).join('') + '</div></div>';
       });
     } else {
-      html = '<div class="card hist-list">' + lista.map(function (r) { return filaMovimientoHTML(r, true); }).join('') + '</div>';
+      html = '<div class="card hist-list">' + visibles.map(function (r) { return filaMovimientoHTML(r, true); }).join('') + '</div>';
+    }
+    if (lista.length > visibles.length) {
+      var faltan = lista.length - visibles.length;
+      html += '<button class="btn btn-ghost hist-mas" id="histVerMas" type="button">Ver más (' + faltan + (faltan === 1 ? ' restante' : ' restantes') + ')</button>';
     }
     body.innerHTML = html;
+    var mas = document.getElementById('histVerMas');
+    if (mas) mas.onclick = function () { histLimite += 80; renderHistorial(); };
     body.querySelectorAll('[data-delmov]').forEach(function (b) {
       b.addEventListener('click', function (e) {
         e.stopPropagation();
         eliminarMovimiento(b.getAttribute('data-delmov'), b.getAttribute('data-delmes'));
       });
     });
-    body.querySelectorAll('.hist-row').forEach(function (tr) {
+    body.querySelectorAll('.hist-row[data-mv]').forEach(function (tr) {
       tr.addEventListener('click', function () {
         modalEditarMovimiento(tr.getAttribute('data-mv'), tr.getAttribute('data-mes'));
       });
@@ -4057,12 +4164,34 @@
     var fila = (m.gastos || []).find(function (g) { return g.id === mv.filaId; })
       || (m.gastos || []).filter(function (g) { return g.categoria === mv.categoria; })
         .find(function (g) { return g.bot || g.nombre === nombreAcumulador(mv.categoria); });
-    if (fila) fila.monto = Math.max(0, (Number(fila.monto) || 0) - (Number(mv.monto) || 0));
+    var restado = 0;
+    if (fila) {
+      var antes = Number(fila.monto) || 0;
+      fila.monto = Math.max(0, antes - (Number(mv.monto) || 0));
+      restado = antes - fila.monto;
+    }
+    var idx = m.movimientos.indexOf(mv);
+    var filaId = fila ? fila.id : null;
     m.movimientos = m.movimientos.filter(function (x) { return x.id !== id; });
     guardar();
     if (mesKey === mesActivo) actualizarCalculos();
     renderHistorial();
-    toast('Movimiento eliminado del historial');
+    toastAccion('Movimiento eliminado', 'Deshacer', function () {
+      var mm = estado.meses[mesKey];
+      if (!mm) return;
+      if (!mm.movimientos) mm.movimientos = [];
+      if (mm.movimientos.some(function (x) { return x.id === mv.id; })) return;
+      mm.movimientos.splice(Math.max(0, Math.min(idx, mm.movimientos.length)), 0, mv);
+      if (restado) {
+        var f = (mm.gastos || []).find(function (g) { return g.id === filaId; }) || resolverFila(mm, mv.categoria, { nombre: mv.fila });
+        f.monto = (Number(f.monto) || 0) + restado;
+        mv.filaId = f.id; mv.fila = f.nombre;
+      }
+      guardar();
+      if (mesKey === mesActivo) actualizarCalculos();
+      renderHistorial();
+      toast('Listo, lo volví a poner');
+    });
   }
 
   // ============================================================
@@ -4887,7 +5016,43 @@
   }
 
   // Modal para agregar un gasto y mandarlo a la categoría elegida
+  // Conceptos que más cargás (últimos 4 meses, al menos 2 veces): botones de un toque en "Agregar gasto"
+  // El concepto de una compra: el nombre de su fila (Verdulería, Nafta…) o, si fue a la fila general, la nota
+  function conceptoDe(mv) {
+    if (mv.fila && mv.fila !== nombreAcumulador(mv.categoria)) return String(mv.fila).trim();
+    return String(mv.nota || '').trim();
+  }
+  function conceptosFavoritos() {
+    var desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+    var cuenta = {}, ultimo = {};
+    todosLosMovimientos().forEach(function (r) {
+      if ((r.mv.fecha || '') < desde) return;
+      var c = conceptoDe(r.mv);
+      if (!c || c.length > 30) return;
+      var k = normalizarTexto(c);
+      cuenta[k] = (cuenta[k] || 0) + 1;
+      if (!ultimo[k]) ultimo[k] = r.mv; // vienen del más nuevo al más viejo
+    });
+    return Object.keys(cuenta).filter(function (k) { return cuenta[k] >= 2; })
+      .sort(function (a, b) { return cuenta[b] - cuenta[a]; }).slice(0, 4)
+      .map(function (k) { return ultimo[k]; });
+  }
+  // La última compra con ese mismo concepto (nota o nombre de fila), para sugerir categoría y fila
+  function ultimaCompraConConcepto(texto) {
+    var k = normalizarTexto(texto || '');
+    if (k.length < 3) return null;
+    var r = todosLosMovimientos().find(function (x) {
+      return normalizarTexto(conceptoDe(x.mv)) === k || normalizarTexto(x.mv.nota || '') === k;
+    });
+    return r ? r.mv : null;
+  }
+
   function modalGasto(catInicial) {
+    if (!catInicial) {
+      var recordada = localStorage.getItem('misFinanzas_ultimaCat');
+      if (recordada && CAT_MAP[recordada]) catInicial = recordada;
+    }
+    var favs = conceptosFavoritos();
     var opciones = CATEGORIAS.map(function (c) {
       var sel = (c.id === catInicial) ? ' selected' : '';
       return '<option value="' + c.id + '"' + sel + '>' + c.icon + '  ' + escapeHtml(getCatNombre(c.id)) + '</option>';
@@ -4903,7 +5068,11 @@
           '<p class="sub" style="margin:4px 0 12px">Que se vea el ticket completo, incluido el QR del pie.</p>' +
           '<input type="file" accept="image/*" capture="environment" id="gTicketInput" style="display:none">'
         : '') +
-      '<div class="field"><label>Concepto</label><input id="gNombre" placeholder="Ej: Compra en el super"></div>' +
+      (favs.length ? '<div class="fav-chips">' + favs.map(function (mv, i) {
+        return '<button type="button" class="fav-chip" data-fav="' + i + '">' + tileCat(mv.categoria, true) + escapeHtml(conceptoDe(mv)) + '</button>';
+      }).join('') + '</div>' : '') +
+      '<div class="field"><label>Concepto</label><input id="gNombre" placeholder="Ej: Compra en el super" autocomplete="off"></div>' +
+      '<p class="sub g-sug" id="gSug" style="display:none"></p>' +
       '<div class="field-row">' +
         '<div class="field"><label>Monto</label><input id="gMonto" inputmode="text" placeholder="0 (podés escribir 200+120)"></div>' +
         '<div class="field"><label>Categoría</label><select id="gCat">' + opciones + '</select></div>' +
@@ -4920,9 +5089,39 @@
     // Fila: desplegable con las filas que ya existen en la categoría elegida + opción de crear una nueva
     var mesDelModal = mesData();
     function refrescarFilasGasto() { poblarSelectorFila('g', mesDelModal, document.getElementById('gCat').value); }
-    document.getElementById('gCat').addEventListener('change', refrescarFilasGasto);
+    var catTocada = false, aplicando = false;
+    document.getElementById('gCat').addEventListener('change', function () { if (!aplicando) catTocada = true; refrescarFilasGasto(); });
     document.getElementById('gFila').addEventListener('change', function () { actualizarFilaNueva('g'); });
     refrescarFilasGasto();
+    // Sugerencia: si ya cargaste ese concepto antes, deja la misma categoría y fila (salvo que la hayas cambiado a mano)
+    var sugEl = document.getElementById('gSug');
+    function aplicarSugerencia(mv, forzar) {
+      if (!mv) { sugEl.style.display = 'none'; return; }
+      if (catTocada && !forzar) return;
+      aplicando = true;
+      document.getElementById('gCat').value = mv.categoria;
+      refrescarFilasGasto();
+      aplicando = false;
+      var sel = document.getElementById('gFila');
+      var opt = Array.prototype.find.call(sel.options, function (o) { return normalizarTexto(o.textContent) === normalizarTexto(mv.fila || ''); });
+      if (opt) { sel.value = opt.value; actualizarFilaNueva('g'); }
+      sugEl.textContent = 'Lo dejé en ' + getCatNombre(mv.categoria) + (opt ? ' · ' + opt.textContent : '') + ', como la última vez (' + fmt(mv.monto) + ').';
+      sugEl.style.display = '';
+      if (!montoEl.value) montoEl.placeholder = formatInput(mv.monto);
+    }
+    var sugTimer;
+    nombreEl.addEventListener('input', function () {
+      clearTimeout(sugTimer);
+      sugTimer = setTimeout(function () { aplicarSugerencia(ultimaCompraConConcepto(nombreEl.value), false); }, 350);
+    });
+    document.querySelectorAll('.fav-chip').forEach(function (b) {
+      b.onclick = function () {
+        var mv = favs[Number(b.getAttribute('data-fav'))];
+        nombreEl.value = conceptoDe(mv);
+        aplicarSugerencia(mv, true);
+        montoEl.focus();
+      };
+    });
     if (puedeEscanear) {
       var escanearBtn = document.getElementById('gEscanearBtn');
       var ticketInput = document.getElementById('gTicketInput');
@@ -4972,6 +5171,7 @@
       var fecha = document.getElementById('gFecha').value || isoHoyApp();
       if (!monto) { montoEl.focus(); return; }
       var acc = registrarCompra(cat, monto, nombre || null, nombre ? [{ nombre: nombre, monto: monto }] : null, fecha, leerSelectorFila('g', cat));
+      try { localStorage.setItem('misFinanzas_ultimaCat', cat); } catch (e) {}
       colapsadas[cat] = false;
       guardar(); cerrarModal(); render(false);
       toast('Sumado ' + fmt(monto) + ' en ' + getCatNombre(cat));
@@ -5238,9 +5438,22 @@
   var toastTimer;
   function toast(msg) {
     var t = document.getElementById('toast');
+    t.classList.remove('con-accion');
     t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2200);
+  }
+  // Toast con un botón (por ejemplo "Deshacer"); queda unos segundos más para que dé tiempo a tocarlo
+  function toastAccion(msg, etiqueta, fn) {
+    var t = document.getElementById('toast');
+    t.innerHTML = '';
+    var span = document.createElement('span'); span.textContent = msg;
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'toast-btn'; b.textContent = etiqueta;
+    b.onclick = function () { clearTimeout(toastTimer); t.classList.remove('show', 'con-accion'); fn(); };
+    t.appendChild(span); t.appendChild(b);
+    t.classList.add('show', 'con-accion');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show', 'con-accion'); }, 9000);
   }
 
   // ============================================================
@@ -5294,7 +5507,13 @@
       var sec = document.getElementById('ingresos');
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    document.getElementById('fabMes').onclick = function () { fabAbierto(false); nuevoMes(); };
+    document.getElementById('fabCuota').onclick = function () {
+      fabAbierto(false);
+      mostrarPagina('deudas');
+      marcarNavActivo('deudas');
+      var pend = document.getElementById('deudasPendBody');
+      if (pend) setTimeout(function () { pend.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
+    };
     document.getElementById('menuBtn').onclick = modalMenu;
     document.getElementById('heroBackup').onclick = modalMenu;
     document.getElementById('heroScanQR').onclick = abrirEscanerQR;
@@ -5434,12 +5653,12 @@
     });
 
     // filtros de la página de Historial
-    ['histFiltroMes', 'histFiltroCat', 'histOrden'].forEach(function (id) {
+    ['histFiltroMes', 'histFiltroCat', 'histOrden', 'histFiltroTipo', 'histFiltroOrigen', 'histFiltroPor'].forEach(function (id) {
       var el = document.getElementById(id);
-      if (el) el.addEventListener('change', function () { renderHistorial(); });
+      if (el) el.addEventListener('change', function () { histLimite = 80; renderHistorial(); });
     });
     var histBuscar = document.getElementById('histBuscar');
-    if (histBuscar) histBuscar.addEventListener('input', function () { renderHistorial(); });
+    if (histBuscar) histBuscar.addEventListener('input', function () { histLimite = 80; renderHistorial(); });
 
     manejarAccesoDirecto();
     iniciarAuth(); // no hace nada si es el archivo local (file://)
