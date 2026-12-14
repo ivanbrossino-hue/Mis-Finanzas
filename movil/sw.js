@@ -6,7 +6,7 @@
 // IMPORTANTE: subí CACHE_VERSION cada vez que cambies este archivo o la lista de
 // ASSETS — si no, los navegadores que ya instalaron la PWA pueden seguir viendo
 // una versión vieja del cascarón por un rato.
-const CACHE_VERSION = 'v90';
+const CACHE_VERSION = 'v91';
 const CACHE_NAME = 'mis-finanzas-' + CACHE_VERSION;
 // Librerías de afuera (Chart.js, jsQR, supabase-js) y la tipografía: se guardan aparte y se sirven desde el
 // celular mientras se actualizan por detrás. Sin esto, cada apertura en frío esperaba a la red antes de dibujar.
@@ -18,7 +18,7 @@ const ASSETS = [
   './index.html',
   './styles.css?v=56',
   './sync-merge.js?v=1',
-  './app.js?v=64',
+  './app.js?v=65',
   './asistente.js?v=9',
   './asistente.css?v=2',
   './asistente-md.js?v=1',

@@ -11,8 +11,8 @@ android {
         applicationId = "ar.misfinanzas.detector"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.3"
     }
 
     // Solo se instala "a mano" en tu celular (no va a la Play Store): se firma con la
@@ -44,4 +44,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.browser:browser:1.8.0")   // Chrome Custom Tabs: login con Google en el navegador
+    implementation("androidx.webkit:webkit:1.11.0")    // inyectar el dictado por voz de Android antes que la web (Voz.kt)
 }
