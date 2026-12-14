@@ -861,7 +861,7 @@ svg { flex-shrink: 0; }
   #vistaGastos:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   #vistaGastos > .duo, #vistaGastos > #ingresos, #vistaGastos > #gastos, #vistaGastos > #gastosBody, #vistaGastos > #gastosAddBtn { grid-column: 1 / -1; }
   #gastosBody { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
-  #gastosBody > .tip { grid-column: 1 / -1; }
+  #gastosBody > .tip, #gastosBody > .fijos-card, #gastosBody > .cat-vacias-btn { grid-column: 1 / -1; }
   #gastosAddBtn { width: auto; justify-self: start; padding: 0 28px; }
 
   /* Deudas: la billetera queda centrada con ancho de tarjeta */

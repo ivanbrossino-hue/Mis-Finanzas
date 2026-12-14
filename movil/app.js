@@ -3541,8 +3541,7 @@
     var totalMes = totalGastos(mesActivo);
     var body = document.getElementById('gastosBody');
     var html = fijosResumenHTML(m) + '<div class="tip">En el monto podés escribir una cuenta y se calcula sola. Ej: escribí <b>200+120</b> y queda <b>320</b>.</div>';
-    var movsPorFila = {};
-    (m.movimientos || []).forEach(function (mv) { if (mv.filaId) movsPorFila[mv.filaId] = (movsPorFila[mv.filaId] || 0) + 1; });
+    var movsPorFila = comprasPorFila(m);
     // Las categorías con gastos van primero; las vacías quedan juntas al final, detrás de un botón
     var conGastos = [], vacias = [];
     CATEGORIAS.forEach(function (c) {
@@ -3649,12 +3648,18 @@
     }
     return 0;
   }
-  function esGastoFijo(g) { return !g.bot && (Number(g.monto) || 0) > 0; }
+  // Fijo = fila con monto que no se arma con compras (alquiler, luz, plazo fijo…)
+  function esGastoFijo(g, nCompras) { return !g.bot && !nCompras && (Number(g.monto) || 0) > 0; }
+  function comprasPorFila(m) {
+    var r = {};
+    (m.movimientos || []).forEach(function (mv) { if (mv.filaId) r[mv.filaId] = (r[mv.filaId] || 0) + 1; });
+    return r;
+  }
 
   // Botones chicos debajo de cada fila: pagado y vencimiento (fijos) o el detalle de compras
   function filaExtrasHTML(g, nCompras) {
     var partes = [];
-    if (esGastoFijo(g)) {
+    if (esGastoFijo(g, nCompras)) {
       var v = venceDe(g);
       partes.push('<button class="fila-chip' + (g.pagado ? ' ok' : '') + '" data-pagado="' + g.id + '">' + (g.pagado ? ico('check', 13, 3) + ' Pagado' : 'Marcar pagado') + '</button>');
       partes.push('<button class="fila-chip" data-vence="' + g.id + '">' + (v ? 'Vence el ' + v : 'Poner vencimiento') + '</button>');
@@ -3665,7 +3670,8 @@
 
   // Tarjeta de arriba de Gastos: cuántos fijos pagaste y qué vence primero
   function fijosResumenHTML(m) {
-    var fijos = (m.gastos || []).filter(esGastoFijo);
+    var cpf = comprasPorFila(m);
+    var fijos = (m.gastos || []).filter(function (g) { return esGastoFijo(g, cpf[g.id]); });
     if (!fijos.length) return '';
     var pagados = fijos.filter(function (g) { return g.pagado; });
     var faltan = fijos.filter(function (g) { return !g.pagado; });
@@ -3674,7 +3680,7 @@
     var hoyD = new Date().getDate();
     var prox = faltan.map(function (g) { return { g: g, v: venceDe(g) }; })
       .sort(function (a, b) { return (a.v || 99) - (b.v || 99); }).slice(0, 3);
-    var html = '<div class="card fijos-card"><div class="fijos-top"><div><div class="rt">Gastos fijos del mes</div>' +
+    var html = '<div class="card pad-sm fijos-card"><div class="fijos-top"><div><div class="rt">Gastos fijos del mes</div>' +
       '<div class="rs">' + (faltan.length ? 'Pagaste ' + pagados.length + ' de ' + fijos.length + ' · faltan ' + fmt(montoFalta) : 'Pagaste los ' + fijos.length + '. Listo este mes') + '</div></div>' +
       '<span class="badge ' + (faltan.length ? 'b-warn' : 'b-ok') + '">' + pagados.length + '/' + fijos.length + '</span></div>' +
       '<div class="bar" style="height:6px"><i style="width:' + Math.round(pagados.length / fijos.length * 100) + '%;background:var(--ok, #2e9e6a)"></i></div>';
