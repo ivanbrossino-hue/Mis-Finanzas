@@ -4251,10 +4251,10 @@
       var ahorro = n > 0 ? Math.round(extra * (Math.pow(1 + i, n) - 1)) : 0;
       html = '<div class="estr-top"><div class="rt">Adelantá primero <b>' + escapeHtml(top.nombre) + '</b></div>' +
         '<div class="rs">Es la que más interés te cobra (' + String(top.tasa).replace('.', ',') + '% anual).' +
-        (ahorro > 0 ? ' Si le adelantás ' + fmt(extra) + ' te ahorrás unos ' + fmt(ahorro) + ' de intereses (estimado).' : '') + '</div></div>';
+        (ahorro > 0 ? ' Si le adelantás ' + fmt(extra) + ' te ahorrás unos ' + fmt(Math.round(ahorro / 1000) * 1000) + ' de intereses (estimado).' : '') + '</div></div>';
       if (orden.length > 1) html += '<div class="rs" style="padding-top:8px">Después: ' + orden.slice(1).map(function (d) { return escapeHtml(d.nombre) + ' (' + String(d.tasa).replace('.', ',') + '%)'; }).join(', ') + '.</div>';
       var sinTasa = lista.length - conTasa.length;
-      if (sinTasa) html += '<div class="rs" style="padding-top:6px">' + sinTasa + (sinTasa === 1 ? ' deuda no tiene' : ' deudas no tienen') + ' el interés cargado y no entra en la cuenta.</div>';
+      if (sinTasa) html += '<div class="rs" style="padding-top:6px">' + sinTasa + (sinTasa === 1 ? ' deuda no tiene el interés cargado y no entra' : ' deudas no tienen el interés cargado y no entran') + ' en la cuenta.</div>';
     } else {
       var chica = lista.slice().sort(function (a, b) { return (Number(a.saldo) || 0) - (Number(b.saldo) || 0); })[0];
       var nR = mesesRestantesDeuda(chica);
@@ -4289,8 +4289,10 @@
   }
   function textoSaldo(c, saldo) {
     if (Math.abs(saldo) < 1) return 'Están a mano';
-    var deudor = saldo > 0 ? c.personas[1] : c.personas[0], acreedor = saldo > 0 ? c.personas[0] : c.personas[1];
-    return escapeHtml(deudor) + ' le debe ' + fmt(Math.abs(saldo)) + ' a ' + escapeHtml(acreedor);
+    var di = saldo > 0 ? 1 : 0, ai = 1 - di, me = yoIdx(), m = fmt(Math.abs(saldo));
+    if (di === me) return 'Le debés ' + m + ' a ' + escapeHtml(c.personas[ai]);
+    if (ai === me) return escapeHtml(c.personas[di]) + ' te debe ' + m;
+    return escapeHtml(c.personas[di]) + ' le debe ' + m + ' a ' + escapeHtml(c.personas[ai]);
   }
   function renderCompartido() {
     var body = document.getElementById('compBody'); if (!body) return;
@@ -4305,9 +4307,10 @@
       var saldo = saldoCompartido();
       var html = '<div class="comp-saldo" style="color:' + (Math.abs(saldo) < 1 ? 'var(--okt)' : 'var(--text)') + '">' + textoSaldo(c, saldo) + '</div>';
       html += movs.slice().sort(function (a, b) { return String(b.fecha).localeCompare(String(a.fecha)); }).slice(0, 4).map(function (mv, i) {
-        var quien = escapeHtml(c.personas[mv.pago] || '');
-        var det = mv.tipo === 'pase' ? quien + ' le pasó plata a ' + escapeHtml(c.personas[1 - mv.pago] || '')
-          : 'Pagó ' + quien + (mv.reparto === 'otro' ? ', era todo de ' + escapeHtml(c.personas[1 - mv.pago] || '') : ', a medias');
+        var me = yoIdx(), yoPago = mv.pago === me;
+        var quien = escapeHtml(c.personas[mv.pago] || ''), otroN = escapeHtml(c.personas[1 - mv.pago] || '');
+        var det = mv.tipo === 'pase' ? (yoPago ? 'Le pasaste plata a ' + otroN : quien + ' te pasó plata')
+          : (yoPago ? 'Pagaste vos' : 'Pagó ' + quien) + (mv.reparto === 'otro' ? (yoPago ? ', era todo de ' + otroN : ', era todo tuyo') : ', a medias');
         return (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:8px 0"><div class="grow"><div class="rt">' + escapeHtml(mv.concepto || (mv.tipo === 'pase' ? 'Transferencia' : 'Gasto')) + '</div>' +
           '<div class="rs">' + fechaCortaApp(mv.fecha) + ' · ' + det + '</div></div><div class="amt">' + fmt(mv.monto) + '</div>' +
           '<button class="ibtn ibtn-sm" type="button" data-compborrar="' + mv.id + '" aria-label="Borrar">' + ico('x', 16, 2.4) + '</button></div>';
@@ -4365,7 +4368,9 @@
     var c = compartido(), saldo = saldoCompartido();
     if (Math.abs(saldo) < 1) return;
     var deudor = saldo > 0 ? 1 : 0;
-    confirmar(escapeHtml(c.personas[deudor]) + ' le pasa ' + fmt(Math.abs(saldo)) + ' a ' + escapeHtml(c.personas[1 - deudor]) + ' y quedan a mano.', function () {
+    var me = yoIdx(), m = fmt(Math.abs(saldo));
+    var txt = deudor === me ? 'Le pasás ' + m + ' a ' + escapeHtml(c.personas[1 - deudor]) : escapeHtml(c.personas[deudor]) + ' te pasa ' + m;
+    confirmar(txt + ' y quedan a mano.', function () {
       c.movs.push({ id: uid(), fecha: isoHoyApp(), tipo: 'pase', concepto: 'Saldaron', monto: Math.round(Math.abs(saldo)), pago: deudor });
       guardar(); renderCompartido(); toast('Quedaron a mano');
     }, 'Saldar');
@@ -4405,7 +4410,7 @@
     abrirModal('<h3>' + (mt ? 'Editar meta' : 'Nueva meta de ahorro') + '</h3><p class="sub">Para qué estás juntando plata.</p>' +
       '<div class="field"><label>Nombre</label><input id="mtNombre" placeholder="Ej: Viaje a Mendoza" value="' + escapeAttr(mt ? mt.nombre : '') + '"></div>' +
       '<div class="field-row"><div class="field"><label>Cuánto necesitás</label><input id="mtObj" inputmode="numeric" placeholder="0" value="' + (mt && mt.objetivo ? formatInput(mt.objetivo) : '') + '"></div>' +
-      '<div class="field"><label>Para cuándo</label><input id="mtFecha" type="month" value="' + (mt && mt.fecha ? mt.fecha : '') + '"></div></div>' +
+      '<div class="field"><label>Para cuándo</label><input id="mtFecha" type="month" placeholder="AAAA-MM" value="' + (mt && mt.fecha ? mt.fecha : '') + '"></div></div>' +
       '<div class="field"><label>Lo que ya tenés juntado</label><input id="mtAh" inputmode="numeric" placeholder="0" value="' + (mt && mt.ahorrado ? formatInput(mt.ahorrado) : '') + '"></div>' +
       '<div class="modal-actions">' + (mt ? '<button class="btn btn-ghost" id="mBorrar">Borrar</button>' : '<button class="btn btn-ghost" id="mCancel">Cancelar</button>') +
       '<button class="btn btn-primary" id="mOk">Guardar</button></div>');
