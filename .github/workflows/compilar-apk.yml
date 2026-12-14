@@ -1,0 +1,36 @@
+name: Compilar APK
+# Compila el APK de Android en GitHub (solo al subir a esta rama). El APK y la herramienta de firma (apksigner)
+# quedan como archivo descargable de la ejecución. La firma final con la clave fija de la app se hace aparte:
+# la clave nunca se sube a este repositorio (es público).
+on:
+  push:
+    branches: [claude/apk-compilar-23]
+permissions:
+  contents: read
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar
+        working-directory: Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+      - name: Juntar APK y apksigner
+        run: |
+          mkdir -p salida
+          cp Android/app/build/outputs/apk/debug/app-debug.apk salida/MisFinanzas-sin-firma-final.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          cp "$BT/lib/apksigner.jar" salida/
+          "$BT/zipalign" -c -v 4 salida/MisFinanzas-sin-firma-final.apk | tail -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MisFinanzas-apk
+          path: salida/
+          retention-days: 7
