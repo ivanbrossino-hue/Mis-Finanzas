@@ -198,7 +198,8 @@
   // Copia los gastos de un mes; las líneas acumuladoras de compras arrancan en 0
   function clonarGastos(arr) {
     return (arr || []).map(function (g) {
-      return { id: uid(), categoria: g.categoria, nombre: g.nombre, monto: g.bot ? 0 : g.monto, bot: g.bot || undefined };
+      // El día de vencimiento se copia; "pagado" no (cada mes arranca sin pagar)
+      return { id: uid(), categoria: g.categoria, nombre: g.nombre, monto: g.bot ? 0 : g.monto, bot: g.bot || undefined, vence: g.vence || undefined };
     });
   }
   // Devuelve el mes actual, creándolo si no existe (copia los gastos fijos del mes anterior)
@@ -1630,6 +1631,8 @@
     var sect = document.getElementById('atajosSect');
     if (!sect) return;
     sect.style.display = puedeAtajos() ? '' : 'none';
+    var pendRow = document.getElementById('ajPendBtn');
+    if (pendRow) { pendRow.style.display = puedeAtajos() ? '' : 'none'; var sepP = document.getElementById('ajPendSep'); if (sepP) sepP.style.display = pendRow.style.display; }
     if (!puedeAtajos()) return;
     // Solo dentro del APK de Android: acceso a la pantalla nativa del detector de pagos
     var apkBtn = document.getElementById('apkDetectorBtn');
@@ -1768,31 +1771,95 @@
         cuerpo = lista.map(function (p) {
           var esIng = p.tipo === 'ingreso';
           var mk = String(p.fecha).slice(0, 7);
+          // Lo que se eligió la última vez para este comercio le gana a la sugerencia del servidor
+          var apr = esIng ? null : comercioAprendido(p.comercio);
+          var catSug = apr ? apr.categoria : p.categoria_sugerida;
+          var filaSug = apr ? apr.fila : p.fila_sugerida;
+          var conocido = !esIng && CAT_MAP[catSug] && (apr || (p.confianza != null && Number(p.confianza) >= 0.7));
+          var rep = esIng ? null : pendienteRepetido(p);
           var opcCat = CATEGORIAS.map(function (c) {
-            return '<option value="' + c.id + '"' + (c.id === p.categoria_sugerida ? ' selected' : '') + '>' + c.icon + '  ' + escapeHtml(getCatNombre(c.id)) + '</option>';
+            return '<option value="' + c.id + '"' + (c.id === catSug ? ' selected' : '') + '>' + c.icon + '  ' + escapeHtml(getCatNombre(c.id)) + '</option>';
           }).join('');
           var origen = p.origen === 'android-notif' ? 'Android' : p.origen === 'mercadopago' ? 'Mercado Pago' : p.origen === 'ios-comprobante' ? 'iPhone · comprobante' : 'Atajo';
-          return '<div class="pend-item" data-pid="' + escapeAttr(p.id) + '" data-mes="' + escapeAttr(mk) + '">' +
+          return '<div class="pend-item" data-pid="' + escapeAttr(p.id) + '" data-mes="' + escapeAttr(mk) + '"' + (conocido && !rep ? ' data-conocido="1"' : '') + (rep ? ' data-repetido="1"' : '') + '>' +
             '<div class="pend-top"><div class="grow"><div class="rt">' + escapeHtml(p.comercio || (esIng ? 'Ingreso' : 'Pago sin nombre')) + '</div>' +
-            '<div class="rs">' + fechaCortaApp(String(p.fecha)) + ' · ' + origen + (p.confianza != null && Number(p.confianza) >= 0.7 ? ' · comercio conocido' : '') + '</div></div>' +
+            '<div class="rs">' + fechaCortaApp(String(p.fecha)) + ' · ' + origen + (apr ? ' · como la última vez' : (conocido ? ' · comercio conocido' : '')) + '</div></div>' +
             '<div class="amt">' + (esIng ? '+ ' : '- ') + fmt(p.monto) + '</div></div>' +
-            (esIng ? '' : '<div class="pend-sel"><select class="pCat" aria-label="Categoría">' + (p.categoria_sugerida ? '' : '<option value="">Elegí una categoría…</option>') + opcCat + '</select>' +
-              '<select class="pFila" aria-label="Fila">' + opcionesFilaPend(p.categoria_sugerida || '', mk, p.fila_sugerida) + '</select></div>' +
+            (rep ? '<div class="pend-aviso">Parece repetido: ya cargaste ' + fmt(rep.monto) + ' el ' + fechaCortaApp(rep.fecha) + (rep.nota ? ' (' + escapeHtml(rep.nota) + ')' : '') + '.</div>' : '') +
+            (esIng ? '' : '<div class="pend-sel"><select class="pCat" aria-label="Categoría">' + (catSug ? '' : '<option value="">Elegí una categoría…</option>') + opcCat + '</select>' +
+              '<select class="pFila" aria-label="Fila">' + opcionesFilaPend(catSug || '', mk, filaSug) + '</select></div>' +
               '<input type="text" class="pNota" maxlength="80" placeholder="Nota (opcional): qué compraste" aria-label="Nota" style="width:100%;margin-top:6px">') +
             '<div class="pend-acc">' + (p.origen === 'mercadopago' && p.contraparte ? '<button type="button" class="chip" data-pend="interna" title="Plata que se mueve entre ustedes: no es un gasto">Entre nosotros</button>' : '') +
             '<button type="button" class="chip" data-pend="ignorar">Ignorar</button><button type="button" class="chip lc-ok" data-pend="registrar">Registrar</button></div></div>';
         }).join('');
       }
-      abrirModal('<h3>Pendientes de confirmar</h3><p class="sub">Revisá la categoría y registrá, o ignorá lo que no sea un gasto tuyo.</p><div class="pend-lista">' + cuerpo + '</div>' +
+      var nConocidos = (cuerpo.match(/data-conocido="1"/g) || []).length;
+      abrirModal('<h3>Pendientes de confirmar</h3><p class="sub">Revisá la categoría y registrá, o ignorá lo que no sea un gasto tuyo.</p>' +
+        (nConocidos > 1 ? '<button class="btn btn-primary" id="pendTodos" style="width:100%;margin-bottom:10px">Registrar los ' + nConocidos + ' que ya conozco</button>' : '') +
+        '<div class="pend-lista">' + cuerpo + '</div>' +
         '<div class="modal-actions"><button class="btn btn-ghost" id="pendRevisarMP" title="Mira los últimos 30 días y te sugiere lo que no está cargado. No registra nada solo.">Revisar Mercado Pago</button>' +
         '<button class="btn btn-ghost" id="pendCerrar">Cerrar</button></div>');
       document.getElementById('pendCerrar').onclick = cerrarModal;
       document.getElementById('pendRevisarMP').onclick = revisarMercadoPagoAhora;
+      var bTodos = document.getElementById('pendTodos');
+      if (bTodos) bTodos.onclick = function () { registrarPendientesConocidos(bTodos); };
       if (foco) {
         var el = document.querySelector('.pend-item[data-pid="' + String(foco).replace(/[^a-z0-9-]/gi, '') + '"]');
         if (el) { el.style.outline = '2px solid var(--accent, #7aa2ff)'; el.style.borderRadius = '12px'; setTimeout(function () { el.scrollIntoView({ block: 'center' }); }, 60); }
       }
     });
+  }
+  // Categoría y fila que se eligieron la última vez para un comercio (se aprende al registrar)
+  function comercioAprendido(comercio) {
+    var k = normalizarTexto(comercio || '').trim();
+    if (!k || !estado.comercioCat) return null;
+    var a = estado.comercioCat[k];
+    return a && CAT_MAP[a.categoria] ? a : null;
+  }
+  function aprenderComercio(comercio, categoria, fila) {
+    var k = normalizarTexto(comercio || '').trim();
+    if (!k || !CAT_MAP[categoria]) return;
+    if (!estado.comercioCat) estado.comercioCat = {};
+    estado.comercioCat[k] = { categoria: categoria, fila: fila || null };
+  }
+  // ¿Ya hay un gasto cargado por el mismo monto el mismo día o uno antes/después?
+  function pendienteRepetido(p) {
+    var mk = String(p.fecha).slice(0, 7), movId = 'rp_' + p.id;
+    var f = new Date(String(p.fecha).slice(0, 10) + 'T12:00:00').getTime();
+    var monto = Math.round(Number(p.monto) || 0);
+    var hallado = null;
+    [mk].concat(Object.keys(estado.meses).filter(function (k) { return k !== mk; })).forEach(function (k) {
+      if (hallado || !estado.meses[k]) return;
+      (estado.meses[k].movimientos || []).forEach(function (mv) {
+        if (hallado || mv.id === movId || Math.round(Number(mv.monto) || 0) !== monto || !mv.fecha) return;
+        var d = Math.abs(new Date(String(mv.fecha).slice(0, 10) + 'T12:00:00').getTime() - f) / 86400000;
+        if (d <= 1.01) hallado = mv;
+      });
+    });
+    return hallado;
+  }
+  // "Registrar los que ya conozco": de a uno, con la categoría ya elegida (los repetidos y los ingresos quedan para revisar a mano)
+  function registrarPendientesConocidos(btn) {
+    var items = Array.prototype.slice.call(document.querySelectorAll('.pend-item[data-conocido="1"]'));
+    if (!items.length) return;
+    btn.disabled = true;
+    var hechos = 0, i = 0;
+    function siguiente() {
+      if (i >= items.length) {
+        btn.textContent = hechos === 1 ? 'Registré 1' : 'Registré ' + hechos;
+        toast(hechos === items.length ? 'Listo: registré ' + hechos : 'Registré ' + hechos + ' de ' + items.length + '. Revisá los que quedaron.');
+        return;
+      }
+      var it = items[i++];
+      btn.textContent = 'Registrando ' + i + ' de ' + items.length + '…';
+      var p = pendientesCache.filter(function (x) { return x.id === it.getAttribute('data-pid'); })[0];
+      var catSel = it.querySelector('.pCat');
+      if (!p || !catSel || !CAT_MAP[catSel.value] || !document.body.contains(it)) return siguiente();
+      var filaSel = it.querySelector('.pFila'), notaIn = it.querySelector('.pNota');
+      return Promise.resolve(resolverPendiente(p, it, { categoria: catSel.value, fila: filaSel && filaSel.value ? filaSel.value : null, nota: notaIn ? notaIn.value.trim().slice(0, 80) : '' }, true))
+        .then(function (ok) { if (ok) hechos++; return siguiente(); });
+    }
+    siguiente();
   }
   // Aviso push de un pago nuevo: ?pendiente=<id> abre la propuesta para elegir categoría; con &nota=1 (ya registrado solo) pide la nota.
   function abrirPendienteDesdeAviso(id, pedirNota) {
@@ -1876,6 +1943,12 @@
       var catSel = it.querySelector('.pCat');
       var cat = catSel ? catSel.value : null;
       if (p.tipo !== 'ingreso' && !CAT_MAP[cat]) { toast('Elegí una categoría.'); return; }
+      if (it.getAttribute('data-repetido') && !it.getAttribute('data-repok')) {
+        it.setAttribute('data-repok', '1');
+        b.textContent = 'Sí, registrar igual';
+        toast('Parece repetido. Si igual querés cargarlo, tocá de nuevo.');
+        return;
+      }
       var filaSel = it.querySelector('.pFila');
       var notaIn = it.querySelector('.pNota');
       resolverPendiente(p, it, { categoria: cat, fila: filaSel && filaSel.value ? filaSel.value : null, nota: notaIn ? notaIn.value.trim().slice(0, 80) : '' });
@@ -1899,30 +1972,31 @@
   }
   // Registrar / ignorar. Registrar es idempotente: el id del movimiento sale del id de la propuesta (rp_<id>), y la
   // propuesta recién se marca como registrada cuando el guardado en la nube tuvo éxito. Si algo falla, repetir no duplica.
-  function resolverPendiente(p, it, destino) {
-    if (it.getAttribute('data-ocupado')) return;
+  // Devuelve una promesa: true si quedó resuelta. "callado" evita el aviso de cada una (lo usa "registrar todos").
+  function resolverPendiente(p, it, destino, callado) {
+    if (it.getAttribute('data-ocupado')) return Promise.resolve(false);
     it.setAttribute('data-ocupado', '1');
     function listo(msg) {
       pendientesCache = pendientesCache.filter(function (x) { return x.id !== p.id; });
       actualizarBadgePendientes(pendientesCache.length);
       it.remove();
-      toast(msg);
+      if (!callado) toast(msg);
       if (!pendientesCache.length) { var l = document.querySelector('.pend-lista'); if (l) l.innerHTML = '<p class="empty-hint">No hay nada pendiente 🎉</p>'; }
+      return true;
     }
-    function fallo(msg) { it.removeAttribute('data-ocupado'); toast(msg); }
+    function fallo(msg) { it.removeAttribute('data-ocupado'); toast(msg); return false; }
     if (!destino) {
-      marcarPendiente(p, { estado: 'ignorado' }).then(function (res) {
-        if (res.error) fallo('No se pudo ignorar (' + (res.error.message || 'error') + ')');
-        else listo('Ignorado');
+      return marcarPendiente(p, { estado: 'ignorado' }).then(function (res) {
+        if (res.error) return fallo('No se pudo ignorar (' + (res.error.message || 'error') + ')');
+        return listo('Ignorado');
       });
-      return;
     }
     var movId = 'rp_' + p.id;
     var mk = String(p.fecha).slice(0, 7);
     if (!movimientoYaRegistrado(movId)) {
       if (!estado.meses[mk]) {
         if (mk === mesActualKey()) asegurarMesActual();
-        else { fallo('El mes ' + mesKeyLabel(mk) + ' no está creado en la app: creálo primero.'); return; }
+        else return Promise.resolve(fallo('El mes ' + mesKeyLabel(mk) + ' no está creado en la app: creálo primero.'));
       }
       var m = estado.meses[mk];
       var extra = { id: movId, origen: p.origen === 'android-notif' ? 'detector-android' : p.origen === 'mercadopago' ? 'mercadopago' : 'atajo-ios', dispositivo: p.origen === 'android-notif' ? 'Android' : p.origen === 'mercadopago' ? 'Mercado Pago' : 'iPhone', creadoEn: new Date().toISOString() };
@@ -1934,17 +2008,18 @@
         mesActivo = mk; // registrarCompra escribe en el mes que se está viendo
         try { registrarCompra(destino.categoria, Number(p.monto), (p.comercio || '') + (destino.nota ? (p.comercio ? ' · ' : '') + destino.nota : '') || null, null, String(p.fecha), destino.fila ? { nombre: destino.fila } : null, extra); }
         finally { mesActivo = previo; }
+        aprenderComercio(p.comercio, destino.categoria, destino.fila);
       }
       guardar();
     }
-    guardarYEsperar().then(function (ok) {
-      if (!ok) { fallo('No se pudo guardar en la nube. Reintentá: no se duplica.'); return; }
+    return guardarYEsperar().then(function (ok) {
+      if (!ok) return fallo('No se pudo guardar en la nube. Reintentá: no se duplica.');
       render(false);
       return marcarPendiente(p, { estado: 'registrado', categoria_final: destino.categoria || null, fila_final: destino.fila || null, movimiento_id: movId }).then(function (res) {
-        if (res.error) fallo('Se registró, pero no se pudo marcar como resuelta. Reintentá: no se duplica.');
-        else listo(p.tipo === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado');
+        if (res.error) return fallo('Se registró, pero no se pudo marcar como resuelta. Reintentá: no se duplica.');
+        return listo(p.tipo === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado');
       });
-    });
+    }, function () { return fallo('No se pudo guardar en la nube. Reintentá: no se duplica.'); });
   }
   // Guarda ya y devuelve una promesa con true si el proyecto quedó guardado (sin esperar el retraso de 800 ms)
   function guardarYEsperar() {
@@ -3465,8 +3540,15 @@
     var porCat = gastosPorCategoria(mesActivo);
     var totalMes = totalGastos(mesActivo);
     var body = document.getElementById('gastosBody');
-    var html = '<div class="tip">En el monto podés escribir una cuenta y se calcula sola. Ej: escribí <b>200+120</b> y queda <b>320</b>.</div>';
+    var html = fijosResumenHTML(m) + '<div class="tip">En el monto podés escribir una cuenta y se calcula sola. Ej: escribí <b>200+120</b> y queda <b>320</b>.</div>';
+    var movsPorFila = comprasPorFila(m);
+    // Las categorías con gastos van primero; las vacías quedan juntas al final, detrás de un botón
+    var conGastos = [], vacias = [];
     CATEGORIAS.forEach(function (c) {
+      (m.gastos.some(function (g) { return g.categoria === c.id; }) ? conGastos : vacias).push(c);
+    });
+    var ordenCats = conGastos.concat(mostrarCatVacias ? vacias : []);
+    ordenCats.forEach(function (c) {
       var items = m.gastos.filter(function (g) { return g.categoria === c.id; });
       // Las categorías vacías arrancan cerradas para que la lista no sea eterna
       var estaCerrada = colapsadas[c.id] === undefined ? items.length === 0 : colapsadas[c.id];
@@ -3482,12 +3564,40 @@
         '<span class="cat-caret">' + ico('chevDown', 18, 2.4) + '</span></div>';
       html += '<div class="cat-items">';
       items.forEach(function (g) {
-        html += itemRowHTML(g.id, g.nombre, g.monto) + metaGastoHTML(g);
+        html += itemRowHTML(g.id, g.nombre, g.monto) + metaGastoHTML(g) + filaExtrasHTML(g, movsPorFila[g.id] || 0);
       });
       html += '<button class="add-line" data-addgasto="' + c.id + '">' + ico('plus', 16, 2.6) + ' Agregar en ' + escapeHtml(getCatNombre(c.id)) + '</button>';
       html += '</div></div>';
     });
+    if (vacias.length) {
+      html += '<button class="btn btn-ghost cat-vacias-btn" data-catvacias="1">' + (mostrarCatVacias ? 'Ocultar las categorías sin gastos' :
+        'Ver ' + vacias.length + (vacias.length === 1 ? ' categoría sin gastos' : ' categorías sin gastos')) + '</button>';
+    }
     body.innerHTML = html;
+
+    var bv = body.querySelector('[data-catvacias]');
+    if (bv) bv.addEventListener('click', function () { mostrarCatVacias = !mostrarCatVacias; renderGastos(); });
+    // tildar "pagado" en un gasto fijo
+    body.querySelectorAll('[data-pagado]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var g = buscarItem('gasto', b.getAttribute('data-pagado')); if (!g) return;
+        if (g.pagado) delete g.pagado; else g.pagado = isoHoyApp();
+        ultimaAccionDescripcion = (g.pagado ? 'marcó como pagado: ' : 'desmarcó el pago de: ') + (g.nombre || 'un gasto fijo');
+        guardar(); renderGastos();
+      });
+    });
+    body.querySelectorAll('[data-vence]').forEach(function (b) {
+      b.addEventListener('click', function () { modalVence(b.getAttribute('data-vence')); });
+    });
+    body.querySelectorAll('[data-vercompras]').forEach(function (b) {
+      b.addEventListener('click', function () { modalComprasFila(b.getAttribute('data-vercompras')); });
+    });
+    body.querySelectorAll('[data-fijoir]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var row = body.querySelector('.item-row[data-id="' + b.getAttribute('data-fijoir') + '"]');
+        if (row) { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); row.classList.add('nueva'); }
+      });
+    });
 
     // abrir/cerrar categoría
     body.querySelectorAll('[data-toggle]').forEach(function (el) {
@@ -3518,6 +3628,114 @@
       });
     });
     conectarItemEvents(body, 'gasto');
+  }
+
+  var mostrarCatVacias = false;
+
+  // Día de vencimiento de un gasto fijo: el suyo o, si no tiene, el que tuvo la
+  // misma fila (categoría + nombre) en algún mes anterior. Así no se pierde
+  // cuando el mes lo arma el bot de Telegram, que no copia este dato.
+  function venceDe(g) {
+    if (g.vence) return g.vence;
+    if (!g.nombre) return 0;
+    var nom = normalizarTexto(g.nombre);
+    var previos = mesesOrdenados().filter(function (k) { return k < mesActivo; }).reverse();
+    for (var i = 0; i < previos.length; i++) {
+      var gs = (estado.meses[previos[i]] || {}).gastos || [];
+      for (var j = 0; j < gs.length; j++) {
+        if (gs[j].vence && gs[j].categoria === g.categoria && normalizarTexto(gs[j].nombre || '') === nom) return gs[j].vence;
+      }
+    }
+    return 0;
+  }
+  // Fijo = fila con monto que no se arma con compras (alquiler, luz, plazo fijo…)
+  function esGastoFijo(g, nCompras) { return !g.bot && !nCompras && (Number(g.monto) || 0) > 0; }
+  function comprasPorFila(m) {
+    var r = {};
+    (m.movimientos || []).forEach(function (mv) { if (mv.filaId) r[mv.filaId] = (r[mv.filaId] || 0) + 1; });
+    return r;
+  }
+
+  // Botones chicos debajo de cada fila: pagado y vencimiento (fijos) o el detalle de compras
+  function filaExtrasHTML(g, nCompras) {
+    var partes = [];
+    if (esGastoFijo(g, nCompras)) {
+      var v = venceDe(g);
+      partes.push('<button class="fila-chip' + (g.pagado ? ' ok' : '') + '" data-pagado="' + g.id + '">' + (g.pagado ? ico('check', 13, 3) + ' Pagado' : 'Marcar pagado') + '</button>');
+      partes.push('<button class="fila-chip" data-vence="' + g.id + '">' + (v ? 'Vence el ' + v : 'Poner vencimiento') + '</button>');
+    }
+    if (nCompras) partes.push('<button class="fila-chip" data-vercompras="' + g.id + '">Ver ' + nCompras + (nCompras === 1 ? ' compra' : ' compras') + '</button>');
+    return partes.length ? '<div class="fila-extras">' + partes.join('') + '</div>' : '';
+  }
+
+  // Tarjeta de arriba de Gastos: cuántos fijos pagaste y qué vence primero
+  function fijosResumenHTML(m) {
+    var cpf = comprasPorFila(m);
+    var fijos = (m.gastos || []).filter(function (g) { return esGastoFijo(g, cpf[g.id]); });
+    if (!fijos.length) return '';
+    var pagados = fijos.filter(function (g) { return g.pagado; });
+    var faltan = fijos.filter(function (g) { return !g.pagado; });
+    var montoFalta = faltan.reduce(function (s, g) { return s + (Number(g.monto) || 0); }, 0);
+    var esMesActual = mesActivo === mesActualKey();
+    var hoyD = new Date().getDate();
+    var prox = faltan.map(function (g) { return { g: g, v: venceDe(g) }; })
+      .sort(function (a, b) { return (a.v || 99) - (b.v || 99); }).slice(0, 3);
+    var html = '<div class="card pad-sm fijos-card"><div class="fijos-top"><div><div class="rt">Gastos fijos del mes</div>' +
+      '<div class="rs">' + (faltan.length ? 'Pagaste ' + pagados.length + ' de ' + fijos.length + ' · faltan ' + fmt(montoFalta) : 'Pagaste los ' + fijos.length + '. Listo este mes') + '</div></div>' +
+      '<span class="badge ' + (faltan.length ? 'b-warn' : 'b-ok') + '">' + pagados.length + '/' + fijos.length + '</span></div>' +
+      '<div class="bar" style="height:6px"><i style="width:' + Math.round(pagados.length / fijos.length * 100) + '%;background:var(--ok, #2e9e6a)"></i></div>';
+    if (prox.length) {
+      html += '<div class="fijos-prox">';
+      prox.forEach(function (x) {
+        var tarde = esMesActual && x.v && x.v < hoyD;
+        var cuando = x.v ? (tarde ? 'venció el ' + x.v : 'vence el ' + x.v) : 'sin fecha';
+        html += '<button class="fijos-item" data-fijoir="' + x.g.id + '"><span class="grow">' + escapeHtml(x.g.nombre || getCatNombre(x.g.categoria)) + '</span>' +
+          '<span class="rs"' + (tarde ? ' style="color:var(--badt, #c0392b)"' : '') + '>' + cuando + '</span><b>' + fmt(x.g.monto) + '</b></button>';
+      });
+      html += '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function modalVence(id) {
+    var g = buscarItem('gasto', id); if (!g) return;
+    var v = venceDe(g);
+    abrirModal('<h3>¿Qué día vence?</h3><p class="sub">' + escapeHtml(g.nombre || 'Este gasto') + '. Se usa el mismo día los meses que siguen.</p>' +
+      '<input id="mVence" type="number" min="1" max="31" inputmode="numeric" placeholder="Ej: 10" value="' + (v || '') + '">' +
+      '<div class="modal-actions">' + (v ? '<button class="btn btn-ghost" id="mVenceQuitar">Quitar</button>' : '<button class="btn btn-ghost" id="mVenceCancel">Cancelar</button>') +
+      '<button class="btn btn-primary" id="mVenceOk">Guardar</button></div>');
+    var inp = document.getElementById('mVence'); inp.focus();
+    var q = document.getElementById('mVenceQuitar'), c = document.getElementById('mVenceCancel');
+    if (c) c.onclick = cerrarModal;
+    if (q) q.onclick = function () { g.vence = 0; cerrarModal(); guardar(); renderGastos(); };
+    document.getElementById('mVenceOk').onclick = function () {
+      var d = parseInt(inp.value, 10);
+      if (!(d >= 1 && d <= 31)) { toast('Poné un día entre 1 y 31'); return; }
+      g.vence = d; cerrarModal(); guardar(); renderGastos();
+    };
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') document.getElementById('mVenceOk').click(); });
+  }
+
+  // Detalle de las compras que forman el monto de una fila (las del bot o el FAB)
+  function modalComprasFila(id) {
+    var g = buscarItem('gasto', id); if (!g) return;
+    var movs = (mesData().movimientos || []).filter(function (mv) { return mv.filaId === id; })
+      .sort(function (a, b) { return (b.fecha || '').localeCompare(a.fecha || ''); });
+    var suma = movs.reduce(function (s, mv) { return s + (Number(mv.monto) || 0); }, 0);
+    var html = '<h3>' + escapeHtml(g.nombre || getCatNombre(g.categoria)) + '</h3>' +
+      '<p class="sub">' + movs.length + (movs.length === 1 ? ' compra' : ' compras') + ' por ' + fmt(suma) + ' este mes.</p><div class="compras-lista">';
+    movs.forEach(function (mv) {
+      html += '<div class="compra-row"><span class="rs">' + fechaCortaApp(mv.fecha) + '</span><span class="grow">' + escapeHtml(mv.nota || (mv.items && mv.items[0] && mv.items[0].nombre) || 'Sin nota') +
+        (mv.por ? ' <span class="rs">· ' + escapeHtml(mv.por) + '</span>' : '') + '</span><b>' + fmt(mv.monto) + '</b></div>';
+    });
+    html += '</div>';
+    var dif = Math.round((Number(g.monto) || 0) - suma);
+    if (dif) html += '<p class="rs">El total de la fila (' + fmt(g.monto) + ') ' + (dif > 0 ? 'tiene ' + fmt(dif) + ' más' : 'tiene ' + fmt(-dif) + ' menos') + ' que la suma de las compras, por ajustes a mano.</p>';
+    html += '<p class="rs">Para borrar o corregir una compra, usá Historial.</p>' +
+      '<div class="modal-actions"><button class="btn btn-ghost" id="mCompHist">Ir a Historial</button><button class="btn btn-primary" id="mCompOk">Listo</button></div>';
+    abrirModal(html);
+    document.getElementById('mCompOk').onclick = cerrarModal;
+    document.getElementById('mCompHist').onclick = function () { cerrarModal(); mostrarPagina('historial'); };
   }
 
   // Editar el nombre de una categoría (in situ)
@@ -3647,11 +3865,28 @@
       amtEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') amtEl.blur(); });
       delEl.addEventListener('click', function () {
         var m = mesData();
+        var arr = tipo === 'gasto' ? m.gastos : m.ingresos;
+        var pos = -1;
+        for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { pos = i; break; }
+        if (pos < 0) return;
+        var borrado = arr[pos], mesDelBorrado = mesActivo;
         if (tipo === 'gasto') m.gastos = m.gastos.filter(function (x) { return x.id !== id; });
         else m.ingresos = m.ingresos.filter(function (x) { return x.id !== id; });
         guardar();
         if (tipo === 'gasto') renderGastos(); else renderIngresos();
         actualizarCalculos();
+        // Si tenía nombre o monto, se puede deshacer unos segundos
+        if (borrado.nombre || borrado.monto) {
+          toastAccion('Borraste ' + (borrado.nombre || 'una fila'), 'Deshacer', function () {
+            var md = estado.meses[mesDelBorrado]; if (!md) return;
+            var lista = tipo === 'gasto' ? md.gastos : md.ingresos;
+            if (lista.some(function (x) { return x.id === borrado.id; })) return;
+            lista.splice(Math.min(pos, lista.length), 0, borrado);
+            guardar();
+            if (tipo === 'gasto') renderGastos(); else renderIngresos();
+            actualizarCalculos(); toast('Listo, lo volví a poner');
+          });
+        }
       });
     });
   }
@@ -5260,31 +5495,27 @@
   }
 
   function modalMenu() {
-    var estadoNube = modoCuenta
-      ? '<span style="color:var(--text-mute)">Vinculá el chat para cargar gastos por Telegram</span>'
-      : (nubeActiva()
-        ? '<span style="color:var(--cyan)">● Conectado a la nube</span>'
-        : '<span style="color:var(--text-mute)">○ Sin conectar</span>');
-    abrirModal('<h3>Datos y sincronización</h3><p class="sub">Tus datos se guardan en este navegador. Descargá una copia o conectá el bot de Telegram.</p>' +
-      '<div class="field"><label>Bot de Telegram</label>' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
-        '<span style="font-size:13px">' + estadoNube + '</span>' +
-        '<button class="btn btn-primary btn-sm" id="mNube">🔗 Conectar Telegram</button></div></div>' +
-      '<div class="field"><label>Copia de seguridad</label>' +
-        '<div class="modal-actions" style="justify-content:flex-start;flex-wrap:wrap;margin-top:0">' +
-        '<button class="btn" id="mExport">⬇️ Descargar copia</button>' +
-        '<button class="btn" id="mImport">⬆️ Restaurar copia</button>' +
-        '<button class="btn" id="mReset" style="color:var(--danger)">↺ Empezar de cero</button>' +
-        '</div></div>' +
-      '<div class="field"><label>Meses</label>' +
-        '<div class="modal-actions" style="justify-content:flex-start;flex-wrap:wrap;margin-top:0">' +
-        '<button class="btn" id="mLimpiarMeses">🧹 Borrar meses futuros</button>' +
-        '</div></div>' +
+    var tgSub = modoCuenta ? 'Cargá gastos escribiéndole al bot' : (nubeActiva() ? 'Conectado a la nube' : 'Sin conectar');
+    function fila(id, t, sub, peligro) {
+      return '<button class="arow' + (peligro ? ' peligro' : '') + '" id="' + id + '" type="button"><span class="grow"><div class="t">' + t + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</span>' + ico('chevR', 18) + '</button>';
+    }
+    abrirModal('<h3>Respaldar y restaurar</h3><p class="sub">Guardá una copia de tus datos o volvé a una anterior.</p>' +
+      '<div class="card group menu-lista">' +
+        fila('mExport', 'Descargar una copia', 'Un archivo con todos tus meses, deudas y presupuestos') +
+        fila('mImport', 'Restaurar desde un archivo', 'Reemplaza los datos actuales por los de una copia descargada') +
+        fila('mAuto', 'Copias automáticas', 'La app guarda una copia por mes en este dispositivo (las últimas 3)') +
+      '</div>' +
+      '<div class="card group menu-lista">' +
+        fila('mNube', 'Bot de Telegram', tgSub) +
+        fila('mLimpiarMeses', 'Borrar meses futuros vacíos', 'Para limpiar meses que se crearon de más') +
+        fila('mReset', 'Empezar de cero', 'Borra todo y vuelve a los datos originales del Excel', true) +
+      '</div>' +
       '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cerrar</button></div>');
     document.getElementById('mCancel').onclick = cerrarModal;
     document.getElementById('mNube').onclick = modoCuenta ? vincularTelegram : modalNube;
     document.getElementById('mExport').onclick = exportar;
     document.getElementById('mImport').onclick = function () { document.getElementById('importFile').click(); };
+    document.getElementById('mAuto').onclick = modalRespaldosAuto;
     document.getElementById('mReset').onclick = function () {
       confirmar('Esto borra todo y vuelve a los datos originales del Excel. ¿Seguro?', function () {
         estado = construirDesdeSemilla(); mesActivo = asegurarMesActual();
@@ -5292,6 +5523,95 @@
       });
     };
     document.getElementById('mLimpiarMeses').onclick = function () { cerrarModal(); modalLimpiarMesesFuturos(); };
+  }
+
+  // ---- Copias automáticas: una por mes, en IndexedDB de este dispositivo (no en localStorage, que tiene poco lugar) ----
+  var RESPALDOS_DB = 'misFinanzasRespaldos';
+  function respaldosDb() {
+    return new Promise(function (ok, mal) {
+      if (!window.indexedDB) { mal(new Error('sin indexedDB')); return; }
+      var req = indexedDB.open(RESPALDOS_DB, 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore('copias', { keyPath: 'mes' }); };
+      req.onsuccess = function () { ok(req.result); };
+      req.onerror = function () { mal(req.error); };
+    });
+  }
+  function respaldosListar() {
+    return respaldosDb().then(function (db) {
+      return new Promise(function (ok, mal) {
+        var r = db.transaction('copias', 'readonly').objectStore('copias').getAll();
+        r.onsuccess = function () { ok((r.result || []).sort(function (a, b) { return b.mes.localeCompare(a.mes); })); };
+        r.onerror = function () { mal(r.error); };
+      });
+    });
+  }
+  // La primera vez que se abre la app en el mes, guarda una copia y deja solo las últimas 3
+  function respaldoAutoMensual() {
+    if (!estado || !estado.meses || !Object.keys(estado.meses).length) return;
+    var mes = mesActualKey();
+    respaldosListar().then(function (lista) {
+      if (lista.some(function (c) { return c.mes === mes; })) return;
+      return respaldosDb().then(function (db) {
+        var st = db.transaction('copias', 'readwrite').objectStore('copias');
+        st.put({ mes: mes, fecha: new Date().toISOString(), datos: JSON.stringify(estado) });
+        lista.slice(2).forEach(function (c) { st.delete(c.mes); });
+      });
+    }).catch(function (e) { console.warn('respaldo automático', e); });
+  }
+  function modalRespaldosAuto() {
+    respaldosListar().then(function (lista) {
+      var html = '<h3>Copias automáticas</h3><p class="sub">Se guardan en este dispositivo, una por mes. Restaurar reemplaza los datos actuales' + (modoCuenta ? ' también para quien comparte la cuenta' : '') + '.</p>';
+      if (!lista.length) html += '<p class="empty-hint">Todavía no hay copias. La primera se guarda sola en unos segundos.</p>';
+      lista.forEach(function (c, i) {
+        var d = new Date(c.fecha);
+        html += '<div class="card pad-sm row respaldo-row"><div class="grow"><div class="rt">' + escapeHtml(mesKeyLabel(c.mes)) + '</div><div class="rs">Guardada el ' + d.getDate() + '/' + (d.getMonth() + 1) + ' a las ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + '</div></div>' +
+          '<button class="chip" data-resdesc="' + i + '">Descargar</button><button class="chip" data-resrest="' + i + '">Restaurar</button></div>';
+      });
+      html += '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cerrar</button></div>';
+      abrirModal(html);
+      document.getElementById('mCancel').onclick = cerrarModal;
+      document.querySelectorAll('[data-resdesc]').forEach(function (b) {
+        b.onclick = function () {
+          var c = lista[+b.getAttribute('data-resdesc')];
+          var url = URL.createObjectURL(new Blob([c.datos], { type: 'application/json' }));
+          var a = document.createElement('a'); a.href = url; a.download = 'mis-finanzas-copia-' + c.mes + '.json'; a.click();
+          URL.revokeObjectURL(url); toast('Copia descargada');
+        };
+      });
+      document.querySelectorAll('[data-resrest]').forEach(function (b) {
+        b.onclick = function () {
+          var c = lista[+b.getAttribute('data-resrest')];
+          confirmar('¿Volver a la copia de ' + escapeHtml(mesKeyLabel(c.mes)) + '? Lo que cargaste después de esa fecha se pierde. Antes te descargo una copia de lo actual, por las dudas.', function () {
+            try {
+              var data = JSON.parse(c.datos);
+              if (!data.meses) throw new Error('formato');
+              exportar();
+              estado = data; normalizarEstadoRemoto(); mesActivo = asegurarMesActual();
+              guardar(); render(); toast('Copia restaurada');
+            } catch (e) { toast('No se pudo leer esa copia'); }
+          }, 'Sí, restaurar');
+        };
+      });
+    }).catch(function () { toast('Este navegador no deja guardar copias automáticas'); });
+  }
+
+  // Ajustes > Tu plata > Nombres de categorías
+  function modalNombresCategorias() {
+    var html = '<h3>Nombres de categorías</h3><p class="sub">Dejá un campo vacío para volver al nombre original.</p><div class="cat-nombres">';
+    CATEGORIAS.forEach(function (c) {
+      html += '<label class="cat-nombre-row">' + tileCat(c.id) + '<input type="text" maxlength="30" data-catnom="' + c.id + '" placeholder="' + escapeAttr(CAT_MAP[c.id].nombre) + '" value="' + escapeAttr(estado.catNombres && estado.catNombres[c.id] ? estado.catNombres[c.id] : '') + '"></label>';
+    });
+    html += '</div><div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="mOk">Guardar</button></div>';
+    abrirModal(html);
+    document.getElementById('mCancel').onclick = cerrarModal;
+    document.getElementById('mOk').onclick = function () {
+      if (!estado.catNombres) estado.catNombres = {};
+      document.querySelectorAll('[data-catnom]').forEach(function (inp) {
+        var cid = inp.getAttribute('data-catnom'), v = inp.value.trim();
+        if (!v || v === CAT_MAP[cid].nombre) delete estado.catNombres[cid]; else estado.catNombres[cid] = v;
+      });
+      guardar(); cerrarModal(); render(false); toast('Nombres guardados');
+    };
   }
 
   // Herramienta de limpieza: si se tocó "›" de más (o antes de que existiera
@@ -5515,6 +5835,14 @@
       if (pend) setTimeout(function () { pend.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
     };
     document.getElementById('menuBtn').onclick = modalMenu;
+    document.getElementById('ajPresBtn').onclick = function () {
+      mostrarPagina('analiticas');
+      var pb = document.getElementById('presupuestosBody');
+      if (pb) setTimeout(function () { pb.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+    };
+    document.getElementById('ajCatBtn').onclick = modalNombresCategorias;
+    document.getElementById('ajPendBtn').onclick = function () { modalPendientes(); };
+    setTimeout(respaldoAutoMensual, 20000); // espera a que lleguen los datos de la nube antes de copiar
     document.getElementById('heroBackup').onclick = modalMenu;
     document.getElementById('heroScanQR').onclick = abrirEscanerQR;
     document.getElementById('heroAddGasto').onclick = function () { modalGasto(); };

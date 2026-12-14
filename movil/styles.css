@@ -494,12 +494,12 @@ svg { flex-shrink: 0; }
 /* Simulador */
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-.field input, .field select, .sim-field input {
+.field input, .field select, .sim-field input, .cat-nombre-row input, #mVence {
   width: 100%; border: 1px solid var(--glassb); border-radius: 14px; padding: 12px 14px; font-size: 16px; font-weight: 600;
   background: var(--glass2); color: var(--text); min-height: 48px;
 }
-.field input::placeholder, .sim-field input::placeholder { color: var(--muted); font-weight: 500; }
-.field input:focus, .field select:focus, .sim-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.field input::placeholder, .sim-field input::placeholder, .cat-nombre-row input::placeholder, #mVence::placeholder { color: var(--muted); font-weight: 500; }
+.field input:focus, .field select:focus, .sim-field input:focus, .cat-nombre-row input:focus, #mVence:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .field-row, .sim-row { display: flex; gap: 10px; }
 .field-row .field, .sim-row .sim-field { flex: 1; min-width: 0; }
 .sim-field { margin-bottom: 12px; }
@@ -861,7 +861,7 @@ svg { flex-shrink: 0; }
   #vistaGastos:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   #vistaGastos > .duo, #vistaGastos > #ingresos, #vistaGastos > #gastos, #vistaGastos > #gastosBody, #vistaGastos > #gastosAddBtn { grid-column: 1 / -1; }
   #gastosBody { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
-  #gastosBody > .tip { grid-column: 1 / -1; }
+  #gastosBody > .tip, #gastosBody > .fijos-card, #gastosBody > .cat-vacias-btn { grid-column: 1 / -1; }
   #gastosAddBtn { width: auto; justify-self: start; padding: 0 28px; }
 
   /* Deudas: la billetera queda centrada con ancho de tarjeta */
@@ -992,3 +992,27 @@ svg { flex-shrink: 0; }
 .fav-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 12px; }
 .fav-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px 5px 5px; border-radius: 18px; border: 1px solid var(--glassb); background: var(--glass2); color: var(--text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .g-sug { margin: -6px 0 10px; font-size: 12.5px; }
+
+/* Gastos: fijos del mes, pagado/vencimiento y detalle de compras */
+#vistaGastos, #vistaHistorial { padding-bottom: 76px; }
+.fijos-card { display: flex; flex-direction: column; gap: 10px; }
+.fijos-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fijos-prox { display: flex; flex-direction: column; gap: 2px; }
+.fijos-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: var(--text); padding: 8px 4px; border-radius: 10px; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.fijos-item:hover { background: var(--track); }
+.fijos-item .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.fila-extras { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.fila-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line, var(--track)); background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+.fila-chip.ok { color: var(--okt); border-color: var(--okt); }
+.cat-vacias-btn { align-self: center; }
+.compras-lista { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 46vh; overflow-y: auto; }
+.compra-row { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--track); font-size: 14px; }
+.compra-row .grow { flex: 1; min-width: 0; }
+.pend-aviso { font-size: 12px; font-weight: 700; color: var(--warnt); background: color-mix(in srgb, var(--warn) 16%, transparent); border-radius: 10px; padding: 6px 10px; margin: 6px 0 2px; }
+.menu-lista { margin-bottom: 12px; padding: 0; }
+.menu-lista .arow { min-height: 56px; }
+.menu-lista .arow + .arow { border-top: 1px solid var(--track); }
+.respaldo-row { gap: 8px; margin-bottom: 8px; align-items: center; }
+.cat-nombres { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; max-height: 52vh; overflow-y: auto; }
+.cat-nombre-row { display: flex; align-items: center; gap: 10px; }
+.cat-nombre-row input { flex: 1; min-width: 0; width: auto; min-height: 42px; padding: 9px 12px; font-size: 15px; }
