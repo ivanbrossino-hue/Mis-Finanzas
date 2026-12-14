@@ -8,6 +8,19 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+    <!-- Micrófono: para hablarle al asistente (se pide la primera vez que tocás el micrófono) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!-- Android 11+: sin esto la app no "ve" el servicio de dictado por voz del celular (app de Google) -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <!-- allowBackup en false: el código de acceso (mfa_…) no debe terminar en un backup de Google -->
     <application

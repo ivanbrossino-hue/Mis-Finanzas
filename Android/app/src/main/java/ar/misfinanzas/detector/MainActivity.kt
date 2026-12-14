@@ -32,6 +32,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -56,6 +58,8 @@ class MainActivity : Activity() {
     private var fotoArchivo: File? = null
     private var fotoUri: Uri? = null
     private var permisoWeb: PermissionRequest? = null
+    private lateinit var voz: Voz                      // dictado por voz del asistente (reconocimiento de Android)
+    private var shimTardio = false                     // WebView viejo sin scripts al inicio: el reemplazo de voz se inyecta al arrancar la página
     private var selectorPendiente: WebChromeClient.FileChooserParams? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +68,7 @@ class MainActivity : Activity() {
         pantallaCompleta()
 
         raiz = FrameLayout(this)
+        voz = Voz(this) { web }
         crearWeb()
         setContentView(raiz)
         escucharBarras()
@@ -100,6 +105,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        voz.alPausar()
         web.onPause()
         super.onPause()
     }
@@ -107,6 +113,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         archivoCb?.onReceiveValue(null)
         archivoCb = null
+        voz.alDestruir()
         web.destroy()
         super.onDestroy()
     }
@@ -130,6 +137,13 @@ class MainActivity : Activity() {
         // está todo como lo dejaste, sin recargar.
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.addJavascriptInterface(Puente(this), "MisFinanzasApk")
+        web.addJavascriptInterface(voz, "MisFinanzasVoz")
+        // El dictado del navegador no anda en un WebView: antes que la web, se cambia por el de Android (ver Voz.kt)
+        val origen = "https://" + Uri.parse(Config.SITIO).host
+        shimTardio = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!shimTardio) {
+            try { WebViewCompat.addDocumentStartJavaScript(web, Voz.SHIM, setOf(origen)) } catch (e: Exception) { shimTardio = true }
+        }
         web.webViewClient = Cliente()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, _, contentDisposition, mime, _ -> descargar(url, contentDisposition, mime) }
@@ -318,6 +332,12 @@ class MainActivity : Activity() {
             return true
         }
 
+        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            if (shimTardio && url != null && esPropia(Uri.parse(url)) && url.startsWith("https://")) {
+                view.evaluateJavascript(Voz.SHIM, null)
+            }
+        }
+
         override fun onPageCommitVisible(view: WebView, url: String?) {
             enviarInsets()
         }
@@ -373,17 +393,18 @@ class MainActivity : Activity() {
         override fun onPermissionRequest(req: PermissionRequest) {
             runOnUiThread {
                 val esMiWeb = req.origin.host == Uri.parse(Config.SITIO).host
-                val cam = PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                if (!esMiWeb || !req.resources.contains(cam)) {
-                    req.deny()   // el micrófono no se concede: el dictado de la web no funciona en WebView
+                val pedidos = req.resources.filter { it == RECURSO_CAM || it == RECURSO_MIC }
+                if (!esMiWeb || pedidos.isEmpty()) {
+                    req.deny()
                     return@runOnUiThread
                 }
-                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    req.grant(arrayOf(cam))
+                val faltan = pedidos.map { permisoDe(it) }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (faltan.isEmpty()) {
+                    req.grant(pedidos.toTypedArray())
                 } else {
                     permisoWeb?.deny()
                     permisoWeb = req
-                    requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMARA_WEB)
+                    requestPermissions(faltan.toTypedArray(), REQ_PERMISOS_WEB)
                 }
             }
         }
@@ -463,11 +484,15 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val concedido = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         when (requestCode) {
-            REQ_CAMARA_WEB -> {
+            REQ_PERMISOS_WEB -> {
                 val p = permisoWeb ?: return
                 permisoWeb = null
-                if (concedido) p.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else p.deny()
+                val ok = p.resources.filter {
+                    (it == RECURSO_CAM || it == RECURSO_MIC) && checkSelfPermission(permisoDe(it)) == PackageManager.PERMISSION_GRANTED
+                }
+                if (ok.isNotEmpty()) p.grant(ok.toTypedArray()) else p.deny()
             }
+            REQ_MICROFONO -> voz.permisoRespondido(concedido)
             REQ_CAMARA_SELECTOR -> {
                 val p = selectorPendiente ?: return
                 selectorPendiente = null
@@ -476,9 +501,20 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Lo pide Voz la primera vez que se le habla al asistente (cartel normal de Android). */
+    fun pedirPermisoMicrofono() {
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MICROFONO)
+    }
+
+    private fun permisoDe(recurso: String): String =
+        if (recurso == RECURSO_MIC) Manifest.permission.RECORD_AUDIO else Manifest.permission.CAMERA
+
     companion object {
+        private const val RECURSO_CAM = PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        private const val RECURSO_MIC = PermissionRequest.RESOURCE_AUDIO_CAPTURE
         private const val REQ_AVISOS = 10
-        private const val REQ_CAMARA_WEB = 11
+        private const val REQ_PERMISOS_WEB = 11
+        private const val REQ_MICROFONO = 13
         private const val REQ_CAMARA_SELECTOR = 12
         private const val REQ_ARCHIVO = 20
         private val ACCIONES = setOf("gasto", "ingreso", "qr", "chat")

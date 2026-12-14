@@ -2271,6 +2271,20 @@
       })
     });
   }
+  // Cuántos movimientos tiene un estado (todos los meses) y si tiene algún dato real cargado.
+  function cantidadMovimientos(st) {
+    var n = 0;
+    if (st && st.meses) Object.keys(st.meses).forEach(function (k) { n += ((st.meses[k] || {}).movimientos || []).length; });
+    return n;
+  }
+  function tieneDatosReales(st) {
+    if (!st || !st.meses) return false;
+    if (cantidadMovimientos(st) || (st.deudas || []).length) return true;
+    return Object.keys(st.meses).some(function (k) {
+      var m = st.meses[k] || {};
+      return (m.ingresos || []).concat(m.gastos || []).some(function (x) { return Number(x && x.monto) > 0; });
+    });
+  }
   function invitadoTieneDatosPropios() {
     return huellaEstado(estado) !== huellaEstado(construirDesdeSemilla());
   }
@@ -2364,12 +2378,17 @@
       // con lo del proyecto en vez de tirarlos: la base guardada dice cuál era el último estado sincronizado.
       var baseGuardada = leerBaseGuardada();
       var localPrevio = estado;
+      // Una copia local SIN datos (app recién instalada o datos del navegador borrados) nunca se toma como "cambios
+      // sin subir": la fusión la leería como que borraste todo y subiría el proyecto vacío.
       var tieneLocalSinSubir = !!(baseGuardada && window.MFSync && localPrevio && localPrevio.meses &&
-        JSON.stringify(localPrevio) !== JSON.stringify(baseGuardada));
+        tieneDatosReales(localPrevio) && JSON.stringify(localPrevio) !== JSON.stringify(baseGuardada));
       estado = tieneLocalSinSubir ? window.MFSync.merge(baseGuardada, localPrevio, r6.data.data) : r6.data.data;
       normalizarEstadoRemoto();
       cuentaRev = r6.data.rev;
       setBaseCuenta(JSON.parse(JSON.stringify(r6.data.data)));
+      // La copia local queda igual a lo que se bajó (antes quedaba la vacía del primer arranque y, al reabrir la app,
+      // se comparaba con la base como si hubieras borrado todo)
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(estado)); } catch (e) {}
       if (tieneLocalSinSubir) guardar();
       mesActivo = asegurarMesActual();
       render(true);
@@ -2435,6 +2454,13 @@
     try { if (window.MisFinanzasApk && window.MisFinanzasApk.refrescarWidgets) window.MisFinanzasApk.refrescarWidgets(); } catch (e) {}
   }
 
+  // Freno: nunca se sube un proyecto sin movimientos encima de uno que tenía muchos, salvo "Empezar de cero".
+  var permitirVaciar = false;
+  var FRENO_VACIO = 'freno: no se sube un proyecto vacío';
+  function frenaVaciado(data) {
+    return !permitirVaciar && cantidadMovimientos(data) === 0 && cantidadMovimientos(cuentaBase) >= 10;
+  }
+
   function guardarEnProyecto() {
     if (!modoCuenta || !miProyectoId || guardandoCuenta || miRol === 'lector') return Promise.resolve({ ok: false, omitido: true });
     if (!window.MFSync) { console.error('Falta sync-merge.js: no se guarda en la nube para no pisar datos de otros.'); return Promise.resolve({ ok: false, error: 'sin sync-merge' }); }
@@ -2447,6 +2473,7 @@
       getRev: function () { return cuentaRev; },
       setRev: function (n) { cuentaRev = n; },
       escribir: function (data, revEsperado) {
+        if (frenaVaciado(data)) return Promise.resolve({ error: FRENO_VACIO });
         // UPDATE ... WHERE rev = el que leí: si alguien escribió antes, no actualiza nada (conflicto) y no se pisa su cambio
         return sbClient.from('proyectos').update({
           data: data, rev: revEsperado + 1, updated_by: 'app', updated_at: new Date().toISOString()
@@ -2469,7 +2496,19 @@
         if (!estado.meses[mesActivo]) mesActivo = mesesOrdenados().slice(-1)[0];
         render(true);
       }
+      if (r.error === FRENO_VACIO) {
+        // Algo dejó la copia del celular vacía: se vuelve a lo último sincronizado en vez de subirla
+        console.error('guardarEnProyecto: se frenó un guardado que dejaba el proyecto vacío');
+        estado = JSON.parse(JSON.stringify(cuentaBase));
+        normalizarEstadoRemoto();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(estado)); } catch (e) {}
+        if (!estado.meses[mesActivo]) mesActivo = mesesOrdenados().slice(-1)[0];
+        render(true);
+        toast('Evité guardar tu proyecto vacío y volví a cargar tus datos.');
+        return r;
+      }
       if (r.ok) {
+        permitirVaciar = false;
         avisarActividad();
         avisarApk();
         if (hayCambiosSinSubir()) guardar(); // se tocó algo mientras se guardaba
@@ -5992,6 +6031,7 @@
     document.getElementById('mReset').onclick = function () {
       confirmar('Esto borra todo y vuelve a los datos originales del Excel. ¿Seguro?', function () {
         estado = construirDesdeSemilla(); mesActivo = asegurarMesActual();
+        permitirVaciar = true;   // acá sí se quiere dejar el proyecto vacío
         guardar(); render(); toast('Datos reiniciados');
       });
     };
