@@ -978,3 +978,7 @@ svg { flex-shrink: 0; }
   .desk-row.r4 { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .tick-chart i, .dotgrid i, .ruler-m { animation: none !important; transition: none !important; } }
+
+/* Pronóstico de fin de mes en Inicio (14/12/2026) */
+.hero-pron { font-size: 13px; font-weight: 600; color: var(--muted); line-height: 1.4; margin-top: 8px; }
+.hero-pron b { font-weight: 800; }

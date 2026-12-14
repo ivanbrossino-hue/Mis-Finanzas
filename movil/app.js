@@ -2748,6 +2748,38 @@
   function balanceMes(k) {
     return totalIngresos(k) - totalGastos(k) - cuotasPagadas(k);
   }
+  // ---- Ahorro aparte, cuotas que faltan y pronóstico (mejoras del 14/12/2026) ----
+  // Lo cargado en "Ahorro e Inversión" es plata apartada: no está disponible, pero tampoco es consumo.
+  function totalAhorro(k) { return gastosPorCategoria(k)['ahorro'] || 0; }
+  function totalConsumo(k) { return totalGastos(k) - totalAhorro(k); }
+  // Cuotas activas que todavía no se marcaron pagadas en el mes k. En un mes ya cerrado no se cuentan:
+  // esa plata no se va a pagar "en ese mes".
+  function cuotasPendientesMes(k) {
+    if (k < mesActualKey()) return { total: 0, cant: 0 };
+    var pagos = pagosDelMes(k), total = 0, cant = 0;
+    estado.deudas.forEach(function (d) {
+      if (d.activa !== false && !pagos[d.id] && (Number(d.cuotaMensual) || 0) > 0) { total += Number(d.cuotaMensual) || 0; cant++; }
+    });
+    return { total: total, cant: cant };
+  }
+  // Lo que de verdad queda: ingresos - gastos - cuotas pagadas - cuotas que faltan pagar este mes
+  function balanceReal(k) { return balanceMes(k) - cuotasPendientesMes(k).total; }
+  // Compras del día a día (movimientos) sin lo que fue a ahorro
+  function movsConsumo(k) {
+    var m = estado.meses[k];
+    return ((m && m.movimientos) || []).filter(function (mv) { return mv.categoria !== 'ahorro'; });
+  }
+  function diasDelMes(k) { var p = k.split('-'); return new Date(+p[0], +p[1], 0).getDate(); }
+  // Ritmo de gasto variable y cómo terminaría el mes si sigue igual (solo para el mes en curso)
+  function pronosticoMes(k) {
+    if (k !== mesActualKey()) return null;
+    var hoy = new Date().getDate(), diasMes = diasDelMes(k);
+    var variable = movsConsumo(k).reduce(function (s, mv) { return s + (Number(mv.monto) || 0); }, 0);
+    var ritmo = variable / Math.max(1, hoy);
+    var restantes = Math.max(0, diasMes - hoy);
+    var proy = ritmo * restantes;
+    return { ritmo: ritmo, restantes: restantes, proyeccion: proy, finMes: balanceReal(k) - proy, variable: variable };
+  }
 
   // ============================================================
   //  RENDER
@@ -2860,8 +2892,10 @@
     var gas = totalGastos(mesActivo);
     var pagadas = cuotasPagadas(mesActivo);   // cuotas que YA marcaste pagadas este mes
     var cuotasTotales = totalCuotasDeuda();    // obligación mensual total (informativo)
-    var bal = ing - gas - pagadas;
-    var pct = ing > 0 ? Math.round(((gas + pagadas) / ing) * 100) : 0;
+    var faltan = cuotasPendientesMes(mesActivo); // cuotas que todavía hay que pagar este mes
+    var ahorro = totalAhorro(mesActivo), consumo = gas - ahorro;
+    var bal = ing - gas - pagadas - faltan.total;
+    var pct = ing > 0 ? Math.round(((ing - bal) / ing) * 100) : 0;
 
     // Gastos: totales del mes
     var gIng = document.getElementById('gIngTotal'); if (gIng) gIng.textContent = fmt(ing);
@@ -2872,7 +2906,7 @@
 
     // Hero: balance del mes
     var pos = bal >= 0;
-    document.getElementById('heroBalLabel').textContent = pos ? 'Te queda este mes' : 'Te pasaste este mes';
+    document.getElementById('heroBalLabel').textContent = pos ? (faltan.total > 0 ? 'Te queda, ya descontadas las cuotas' : 'Te queda este mes') : 'Te pasaste este mes';
     var heroVal = document.getElementById('heroBalVal');
     heroVal.style.color = pos ? '' : 'var(--badt)';
     // en déficit mostramos el signo menos: -$ 37.907
@@ -2895,12 +2929,30 @@
       fill.style.background = pct > 100 ? 'var(--bad)' : (pct >= 75 ? 'var(--warn)' : 'var(--accent)');
     }
     var hIng = document.getElementById('heroIng'); if (hIng) hIng.textContent = saldoOculto ? '$ ••••••' : fmt(ing);
-    var hGas = document.getElementById('heroGas'); if (hGas) hGas.textContent = saldoOculto ? '$ ••••••' : fmt(gas + pagadas);
+    var hGas = document.getElementById('heroGas'); if (hGas) hGas.textContent = saldoOculto ? '$ ••••••' : fmt(consumo + pagadas);
+    var hGasLab = document.getElementById('heroGasLab'); if (hGasLab) hGasLab.textContent = pagadas > 0 ? 'Gastos y cuotas' : 'Gastos';
     document.getElementById('heroBalDelta').innerHTML = ing > 0
       ? '<span>Ya usaste el ' + pct + '% de lo que ingresó</span><span></span>'
       : '<span>Todavía no cargaste ingresos este mes</span><span></span>';
     var desg = document.getElementById('heroDesglose');
-    if (desg) desg.textContent = saldoOculto ? '' : (fmt(gas) + ' en gastos · ' + fmt(pagadas) + ' en cuotas pagadas · deuda total ' + fmt(totalDeuda()));
+    if (desg) {
+      var partesD = [fmt(consumo) + ' en gastos'];
+      if (pagadas > 0) partesD.push(fmt(pagadas) + ' en cuotas pagadas');
+      if (faltan.total > 0) partesD.push(fmt(faltan.total) + ' de ' + faltan.cant + (faltan.cant === 1 ? ' cuota que falta pagar' : ' cuotas que faltan pagar'));
+      if (ahorro > 0) partesD.push(fmt(ahorro) + ' apartados en ahorro');
+      desg.textContent = saldoOculto ? '' : partesD.join(' · ');
+    }
+    var pron = document.getElementById('heroPronostico');
+    if (pron) {
+      var pr = pronosticoMes(mesActivo);
+      if (!pr || saldoOculto || pr.variable <= 0 || pr.restantes <= 0) { pron.innerHTML = ''; pron.hidden = true; }
+      else {
+        var bien = pr.finMes >= 0;
+        pron.hidden = false;
+        pron.innerHTML = 'Vas ' + fmt(pr.ritmo) + ' por día en el día a día. A este ritmo terminás el mes ' +
+          (bien ? 'con <b style="color:var(--okt)">' + fmt(pr.finMes) + '</b>' : '<b style="color:var(--badt)">' + fmt(-pr.finMes) + ' abajo</b>') + '.';
+      }
+    }
   }
 
   // Anima un número de su valor anterior al nuevo (efecto "contador")
@@ -3087,7 +3139,7 @@
     if (!document.getElementById('kpiGastoBody')) return;
     var oc = function (txt) { return saldoOculto ? '$ ••••' : txt; };
     var sd = serieDiariaDelMes(), ing = totalIngresos(mesActivo);
-    var gasMes = totalGastos(mesActivo) + cuotasPagadas(mesActivo);
+    var gasMes = totalConsumo(mesActivo) + cuotasPagadas(mesActivo);
 
     // 1) Gasto del mes: una rayita por día; el día más alto en rojo
     var maxDia = 0; for (var d = 1; d <= sd.diasEnMes; d++) if (sd.totalesPorDia[d] > maxDia) maxDia = sd.totalesPorDia[d];
@@ -3187,9 +3239,10 @@
     }
 
     // mensual (por defecto): últimos 12 meses
+    var enCurso = mesActualKey();
     return all.slice(-12).map(function (k) {
-      return { label: mesCortoConAnio(k), ing: totalIngresos(k), gas: totalGastos(k), goto: k,
-               active: k === mesActivo, titulo: mesKeyLabel(k) + ' — Ingresos ' + fmt(totalIngresos(k)) + ' · Gastos ' + fmt(totalGastos(k)) };
+      return { label: mesCortoConAnio(k) + (k === enCurso ? ' *' : ''), ing: totalIngresos(k), gas: totalGastos(k), goto: k, enCurso: k === enCurso,
+               active: k === mesActivo, titulo: mesKeyLabel(k) + (k === enCurso ? ' (en curso)' : '') + ' — Ingresos ' + fmt(totalIngresos(k)) + ' · Gastos ' + fmt(totalGastos(k)) };
     });
   }
 
@@ -3262,6 +3315,7 @@
     if (evoChartInstance) { evoChartInstance.destroy(); evoChartInstance = null; }
     var T = chartTema();
 
+    var evoNotaD = document.getElementById('evoNota'); if (evoNotaD && evoModo !== 'mensual') evoNotaD.hidden = true;
     if (evoModo === 'diario') {
       var sd = serieDiariaDelMes();
       if (!sd.movs.length) return;
@@ -3327,6 +3381,12 @@
     }
 
     var serie = serieEvolucion();
+    var evoNota = document.getElementById('evoNota');
+    if (evoNota) {
+      var hayCurso = evoModo === 'mensual' && serie.some(function (p) { return p.enCurso; });
+      evoNota.hidden = !hayCurso;
+      evoNota.textContent = hayCurso ? '* Mes en curso: todavía faltan ' + Math.max(0, diasDelMes(mesActualKey()) - new Date().getDate()) + ' días, por eso parece más bajo.' : '';
+    }
     if (serie.length === 0) return;
 
     var radios = serie.map(function (p) { return p.active ? 6 : 3; });
@@ -4018,21 +4078,53 @@
     renderRecurrentes();
     renderEficiencia();
     renderPendientes();
+    renderComparacionMeses();
   }
 
   // Los dos números clave de arriba de Análisis: lo que te queda y el gasto promedio por día
   function renderAnaKpis() {
-    var ing = totalIngresos(mesActivo), bal = balanceMes(mesActivo), gas = totalGastos(mesActivo);
-    var partes = mesActivo.split('-');
-    var diasMes = new Date(+partes[0], +partes[1], 0).getDate();
+    var ing = totalIngresos(mesActivo), bal = balanceReal(mesActivo);
+    var diasMes = diasDelMes(mesActivo);
     var esActual = mesActivo === mesActualKey();
     var dias = esActual ? Math.max(1, new Date().getDate()) : diasMes;
     var elBal = document.getElementById('anaBal'); if (!elBal) return;
     elBal.textContent = (bal < 0 ? '-' : '') + fmt(Math.abs(bal));
     elBal.style.color = bal >= 0 ? 'var(--okt)' : 'var(--badt)';
-    document.getElementById('anaBalSub').textContent = ing > 0 ? Math.round((bal / ing) * 100) + '% del ingreso' : 'Sin ingresos cargados';
-    document.getElementById('anaProm').textContent = fmt(gas / dias);
-    document.getElementById('anaPromSub').textContent = 'en ' + dias + (dias === 1 ? ' día' : ' días');
+    var faltan = cuotasPendientesMes(mesActivo);
+    document.getElementById('anaBalSub').textContent = ing > 0
+      ? Math.round((bal / ing) * 100) + '% del ingreso' + (faltan.total > 0 ? ', ya descontadas las cuotas' : '')
+      : 'Sin ingresos cargados';
+    // Promedio por día: solo el día a día (compras), sin alquiler, servicios ni otros fijos, ni ahorro
+    var variable = movsConsumo(mesActivo).reduce(function (s, mv) { return s + (Number(mv.monto) || 0); }, 0);
+    document.getElementById('anaProm').textContent = fmt(variable / dias);
+    var pr = pronosticoMes(mesActivo);
+    document.getElementById('anaPromSub').textContent = 'en compras, sin fijos · ' + dias + (dias === 1 ? ' día' : ' días') +
+      (pr && pr.restantes > 0 && pr.variable > 0 ? ' · a fin de mes te quedarían ' + (pr.finMes < 0 ? '-' : '') + fmt(Math.abs(pr.finMes)) : '');
+  }
+
+  // Qué categoría subió o bajó contra el mes anterior (mismo período si el mes está en curso no se compara: se avisa)
+  function renderComparacionMeses() {
+    var body = document.getElementById('compMesesBody'); if (!body) return;
+    var ant = mesAnteriorKey(mesActivo);
+    if (!estado.meses[ant]) { body.innerHTML = '<p class="empty-hint">Hace falta el mes anterior cargado para comparar.</p>'; return; }
+    var a = gastosPorCategoria(mesActivo), b = gastosPorCategoria(ant);
+    var filas = CATEGORIAS.map(function (c) { return { c: c, ahora: a[c.id] || 0, antes: b[c.id] || 0 }; })
+      .filter(function (f) { return f.ahora || f.antes; })
+      .map(function (f) { f.dif = f.ahora - f.antes; return f; })
+      .sort(function (x, y) { return Math.abs(y.dif) - Math.abs(x.dif); });
+    if (!filas.length) { body.innerHTML = '<p class="empty-hint">No hay gastos para comparar.</p>'; return; }
+    var enCurso = mesActivo === mesActualKey();
+    var html = '<div class="rs" style="padding-bottom:6px">' + mesKeyLabel(mesActivo) + ' contra ' + mesKeyLabel(ant) +
+      (enCurso ? ' (este mes todavía está en curso)' : '') + '</div>';
+    html += filas.slice(0, 6).map(function (f, i) {
+      var sube = f.dif > 0, pct = f.antes > 0 ? Math.round(Math.abs(f.dif) / f.antes * 100) : null;
+      var color = f.dif === 0 ? 'var(--muted)' : (sube ? 'var(--badt)' : 'var(--okt)');
+      var txt = f.dif === 0 ? 'igual' : (sube ? '+' : '-') + fmt(Math.abs(f.dif)) + (pct !== null ? ' (' + (sube ? '+' : '-') + pct + '%)' : ' (nuevo)');
+      return (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:9px 0">' + tileCat(f.c.id) +
+        '<div class="grow"><div class="rt">' + escapeHtml(getCatNombre(f.c.id)) + '</div><div class="rs">' + fmt(f.ahora) + ' ahora · ' + fmt(f.antes) + ' antes</div></div>' +
+        '<div class="amt" style="color:' + color + ';font-size:13px">' + txt + '</div></div>';
+    }).join('');
+    body.innerHTML = html;
   }
 
   // Gastos que se repiten mes a mes (mismo nombre + monto parecido, sin IA).
@@ -4046,7 +4138,7 @@
     var anterior = (estado.meses[keys[idx - 1]].gastos || []);
     var out = [];
     actual.forEach(function (g) {
-      if (!g.nombre || !g.monto) return;
+      if (!g.nombre || !g.monto || g.categoria === 'ahorro') return;   // el ahorro no es un gasto que se repite
       var match = anterior.find(function (p) {
         return p.nombre === g.nombre && Math.abs(p.monto - g.monto) <= Math.max(g.monto * 0.15, 1);
       });
@@ -4054,20 +4146,61 @@
     });
     return out.sort(function (a, b) { return b.monto - a.monto; }).slice(0, 6);
   }
+  // Suscripciones y pagos que se repiten dentro de los movimientos (mismo comercio o nota, monto parecido,
+  // en al menos 2 de los últimos 3 meses). Ej.: Netflix, Spotify, el gimnasio pagado con Mercado Pago.
+  function detectarSuscripciones() {
+    var keys = mesesOrdenados(), idx = keys.indexOf(mesActivo);
+    if (idx < 1) return [];
+    var ventana = keys.slice(Math.max(0, idx - 2), idx + 1);
+    var grupos = {};
+    ventana.forEach(function (k) {
+      (estado.meses[k].movimientos || []).forEach(function (mv) {
+        if (mv.categoria === 'ahorro') return;
+        var nombre = String(mv.nota || '').trim();
+        if (!nombre || nombre.length < 3) return;
+        var clave = normalizarTexto(nombre).replace(/[0-9]+/g, '').trim();
+        if (!clave) return;
+        var g = grupos[clave] || (grupos[clave] = { nombre: nombre, categoria: mv.categoria, porMes: {} });
+        g.porMes[k] = (g.porMes[k] || []).concat([Number(mv.monto) || 0]);
+      });
+    });
+    var out = [];
+    Object.keys(grupos).forEach(function (c) {
+      var g = grupos[c], meses = Object.keys(g.porMes);
+      if (meses.length < 2) return;
+      // una vez por mes y monto parecido
+      var montos = meses.map(function (k) { return g.porMes[k]; });
+      if (montos.some(function (l) { return l.length > 2; })) return;
+      var planos = [].concat.apply([], montos), min = Math.min.apply(null, planos), max = Math.max.apply(null, planos);
+      if (min <= 0 || (max - min) / max > 0.2) return;
+      out.push({ nombre: g.nombre, categoria: g.categoria, monto: planos[planos.length - 1], meses: meses.length });
+    });
+    return out.sort(function (a, b) { return b.monto - a.monto; }).slice(0, 6);
+  }
 
   function renderRecurrentes() {
     var body = document.getElementById('recurrentesBody');
-    var lista = detectarRecurrentes();
-    if (!lista.length) {
+    var lista = detectarRecurrentes(), subs = detectarSuscripciones();
+    if (!lista.length && !subs.length) {
       body.innerHTML = '<p class="empty-hint">Todavía no hay suficiente historial para detectar recurrentes (hace falta al menos 2 meses seguidos).</p>';
       return;
     }
-    var totalRec = lista.reduce(function (s, g) { return s + (Number(g.monto) || 0); }, 0);
-    body.innerHTML = '<div class="sub" style="padding-bottom:6px">' + fmt(totalRec) + ' por mes</div>' + lista.map(function (g, i) {
+    var totalRec = lista.concat(subs).reduce(function (s, g) { return s + (Number(g.monto) || 0); }, 0);
+    var html = '<div class="sub" style="padding-bottom:6px">' + fmt(totalRec) + ' por mes</div>';
+    html += lista.map(function (g, i) {
       return (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:10px 0">' + tileCat(g.categoria) +
-        '<div class="grow"><div class="rt">' + escapeHtml(g.nombre) + '</div><div class="rs">Se repite cada mes</div></div>' +
+        '<div class="grow"><div class="rt">' + escapeHtml(g.nombre) + '</div><div class="rs">Gasto fijo, se repite cada mes</div></div>' +
         '<div class="amt">' + fmt(g.monto) + '</div></div>';
     }).join('');
+    if (subs.length) {
+      html += '<div class="h2" style="font-size:14px;margin-top:14px">Suscripciones y pagos que se repiten</div>';
+      html += subs.map(function (g, i) {
+        return (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:10px 0">' + tileCat(g.categoria) +
+          '<div class="grow"><div class="rt">' + escapeHtml(g.nombre) + '</div><div class="rs">Apareció en ' + g.meses + ' de los últimos 3 meses</div></div>' +
+          '<div class="amt">' + fmt(g.monto) + '</div></div>';
+      }).join('');
+    }
+    body.innerHTML = html;
   }
 
   // Puntaje 0-10: mezcla tasa de ahorro del mes, presupuestos respetados y cuotas al día.
@@ -4075,7 +4208,8 @@
   // (quedan en su valor neutro) para no castigar por no usar una función opcional.
   function calcularPuntajeEficiencia() {
     var ing = totalIngresos(mesActivo);
-    var ahorroRate = ing > 0 ? balanceMes(mesActivo) / ing : 0;
+    // Lo que sobra más lo que apartaste en ahorro: ahorrar suma, no resta
+    var ahorroRate = ing > 0 ? (balanceReal(mesActivo) + totalAhorro(mesActivo)) / ing : 0;
     var pAhorro = Math.max(0, Math.min(1, ahorroRate / 0.3)) * 5;
 
     var porCat = gastosPorCategoria(mesActivo);
@@ -4101,7 +4235,8 @@
     document.getElementById('eficienciaBody').innerHTML =
       '<span class="tile ct' + cn + '"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg></span>' +
       '<div class="eficiencia-txt"><p>Puntaje de eficiencia</p>' +
-      '<div class="eficiencia-val" style="color:' + color + '">' + score.toFixed(1) + '<span>/10</span></div></div>';
+      '<div class="eficiencia-val" style="color:' + color + '">' + score.toFixed(1) + '<span>/10</span></div>' +
+      '<div class="rs" style="margin-top:4px">Hasta 5 puntos por lo que ahorrás y te sobra (con 30% del ingreso llegás al máximo), 3 por respetar los presupuestos y 2 por tener las cuotas al día.</div></div>';
   }
 
   // Cuotas de deuda que todavía no se registraron como pagadas este mes (dato real,
@@ -4273,9 +4408,14 @@
       filas.forEach(function (f) {
         var quedan = f.tope - f.gastado;
         var etiqueta = f.est.clave === 'bad' ? 'Excedida +' + fmt(-quedan) : (f.est.clave === 'warn' && quedan <= 0 ? 'Al límite' : 'Quedan ' + fmt(quedan));
+        var ritmoTxt = '';
+        if (mesActivo === mesActualKey() && f.gastado > 0 && f.gastado < f.tope) {
+          var hoyD = Math.max(1, new Date().getDate()), proyecta = f.gastado / hoyD * diasMes;
+          if (proyecta > f.tope) ritmoTxt = '<div class="rs" style="color:var(--warnt)">A este ritmo terminás en ' + fmt(proyecta) + '</div>';
+        }
         html += '<div class="budget-row" data-editpres="' + f.c.id + '" role="button" tabindex="0" title="Tocá para editar el presupuesto">' +
           '<div class="budget-top">' + tileCat(f.c.id) +
-          '<div class="grow"><div class="rt">' + escapeHtml(getCatNombre(f.c.id)) + '</div><div class="rs">' + fmt(f.gastado) + ' de ' + fmt(f.tope) + '</div></div>' +
+          '<div class="grow"><div class="rt">' + escapeHtml(getCatNombre(f.c.id)) + '</div><div class="rs">' + fmt(f.gastado) + ' de ' + fmt(f.tope) + '</div>' + ritmoTxt + '</div>' +
           '<span class="badge ' + f.est.badge + '">' + etiqueta + '</span></div>' +
           '<div class="bar"><i style="width:' + Math.min(100, Math.round(f.est.ratio * 100)) + '%;background:' + f.est.color + '"></i></div></div>';
       });
@@ -4352,10 +4492,13 @@
         '<div class="sim-field"><label>Aporte mensual</label><input id="simMensual" inputmode="text" placeholder="0" value="' + Math.round(ahorroActual) + '"></div>' +
         '<div class="sim-field"><label>Meses</label><input id="simMeses" inputmode="numeric" value="12"></div>' +
         '</div>' +
-        '<div class="sim-field"><label>Rendimiento anual estimado (%)</label><input id="simRoi" inputmode="text" value="8"></div>' +
+        '<div class="sim-row">' +
+        '<div class="sim-field"><label>Rendimiento anual (%)</label><input id="simRoi" inputmode="text" value="' + escapeAttr(String(localStorage.getItem('misFinanzas_simRoi') || '30')) + '"></div>' +
+        '<div class="sim-field"><label>Inflación anual (%)</label><input id="simInfl" inputmode="text" value="' + escapeAttr(String(localStorage.getItem('misFinanzas_simInfl') || '25')) + '"></div>' +
+        '</div>' +
         '<div class="sim-result" id="simResultado"></div>';
       body.dataset.built = '1';
-      ['simInicial', 'simMensual', 'simMeses', 'simRoi'].forEach(function (id) {
+      ['simInicial', 'simMensual', 'simMeses', 'simRoi', 'simInfl'].forEach(function (id) {
         document.getElementById(id).addEventListener('input', actualizarSimulador);
       });
     }
@@ -4367,6 +4510,8 @@
     var mensual = evalMonto(document.getElementById('simMensual').value);
     var meses = Math.max(1, parseInt(document.getElementById('simMeses').value, 10) || 12);
     var roiAnual = parseFloat((document.getElementById('simRoi').value || '0').replace(',', '.')) || 0;
+    var inflAnual = parseFloat(((document.getElementById('simInfl') || {}).value || '0').replace(',', '.')) || 0;
+    try { localStorage.setItem('misFinanzas_simRoi', String(roiAnual)); localStorage.setItem('misFinanzas_simInfl', String(inflAnual)); } catch (e) {}
 
     var rMensual = Math.pow(1 + roiAnual / 100, 1 / 12) - 1;
     var valorAportes = rMensual !== 0
@@ -4384,7 +4529,16 @@
       '<div class="sr-label">Proyección en ' + plazoTxt + '</div>' +
       '<div class="sr-val">' + fmt(total) + '</div>' +
       '<div class="sr-sub"><span>Aportaste</span><b>' + fmt(aportado) + '</b></div>' +
-      '<div class="sr-sub"><span>Ganancia estimada</span><b style="color:var(--pos)">' + (ganancia >= 0 ? '+' : '') + fmt(ganancia) + '</b></div>';
+      '<div class="sr-sub"><span>Ganancia estimada</span><b style="color:var(--pos)">' + (ganancia >= 0 ? '+' : '') + fmt(ganancia) + '</b></div>' +
+      (function () {
+        // Lo mismo en pesos de hoy: descontando la inflación que pusiste
+        var factor = Math.pow(1 + inflAnual / 100, meses / 12);
+        var real = total / factor, gananciaReal = real - aportado;
+        var rendReal = ((1 + roiAnual / 100) / (1 + inflAnual / 100) - 1) * 100;
+        return '<div class="sr-sub"><span>En pesos de hoy</span><b>' + fmt(real) + '</b></div>' +
+          '<div class="sr-sub"><span>Rendimiento real</span><b style="color:' + (rendReal >= 0 ? 'var(--pos)' : 'var(--badt)') + '">' + (rendReal >= 0 ? '+' : '') + rendReal.toFixed(1).replace('.', ',') + '% al año</b></div>' +
+          (gananciaReal < 0 ? '<div class="rs" style="color:var(--badt);margin-top:6px">Con esa inflación, la plata pierde valor: rinde menos de lo que suben los precios.</div>' : '');
+      })();
   }
 
   function renderUltimosMovimientos() {
