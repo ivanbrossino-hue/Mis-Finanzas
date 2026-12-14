@@ -372,22 +372,70 @@ svg { flex-shrink: 0; }
 .item-meta { font-size: 11px; font-weight: 600; color: var(--muted); padding: 0 8px 6px; margin-top: -2px; }
 .add-line { display: flex; align-items: center; gap: 8px; color: var(--accentt); font-weight: 800; font-size: 13.5px; padding: 10px 8px; border: 0; background: transparent; border-radius: 12px; min-height: 44px; }
 .add-line:active { background: var(--track); }
-.item-row.nueva, .deuda-card.flash { animation: flashAcc 1.1s ease; }
+.item-row.nueva { animation: flashAcc 1.1s ease; }
 @keyframes flashAcc { 0% { background: color-mix(in srgb, var(--accent) 28%, transparent); } 100% { background: transparent; } }
 .ing-list { display: flex; flex-direction: column; }
 
-/* ---------- Deudas ---------- */
-.deuda-card { padding: 16px; border-radius: 22px; display: flex; flex-direction: column; gap: 12px; }
-.deuda-card.pagada { border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
-.d-name { font-size: 15px; font-weight: 700; }
-.d-actions { display: flex; gap: 2px; flex-shrink: 0; }
+/* ---------- Deudas: billetera apilada ----------
+   Cada deuda es una tarjeta de crédito. app.js las ubica con transform según el scroll
+   (la pila queda fija bajo el encabezado y se abre una tarjeta por vez). --e va de 0
+   (cerrada, solo se ve la franja de arriba) a 1 (abierta, con su bandeja de acciones). */
+#deudasBody.stack { display: block; position: relative; }
+.wallet-pila { position: sticky; top: 90px; }
+.wcard { position: absolute; left: 0; right: 0; top: 0; --e: 0; transform-origin: 50% 0;
+  transition: transform .38s cubic-bezier(.22,.9,.24,1), filter .38s ease; will-change: transform; }
+.wcard.arriba { filter: brightness(.82); }
+.wcard-face { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+  width: 100%; aspect-ratio: 1.586; max-height: 236px; padding: 16px 18px 15px; border-radius: 22px; text-align: left;
+  color: #fff; font: inherit; cursor: pointer; overflow: hidden; isolation: isolate;
+  background: linear-gradient(140deg, var(--wc1), var(--wc2));
+  border: 1px solid rgba(255,255,255,.20);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 -6px 18px rgba(0,0,0,.18), 0 16px 34px rgba(0,0,0,.32); }
+/* Brillo de vidrio sobre la tarjeta */
+.wcard-face::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255,255,255,.20), rgba(255,255,255,0) 38%),
+              radial-gradient(120% 80% at 100% 0%, rgba(255,255,255,.14), transparent 60%); }
+.wcard-face:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.t-grafito  { --wc1: #474B54; --wc2: #1E2025; }
+.t-bordo    { --wc1: #8A3140; --wc2: #4A1520; }
+.t-marino   { --wc1: #434C8C; --wc2: #222650; }
+.t-petroleo { --wc1: #2F7475; --wc2: #173E40; }
+.t-oliva    { --wc1: #5E6B34; --wc2: #2E3517; }
+.t-ciruela  { --wc1: #6A3B79; --wc2: #34183E; }
+.wf-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.wf-name { font-size: 16px; font-weight: 800; letter-spacing: -.2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-amt { font-size: 17px; font-weight: 800; letter-spacing: -.3px; white-space: nowrap; }
+.wf-sub { align-items: center; margin-top: -6px; font-size: 12px; font-weight: 600; color: rgba(255,255,255,.74); }
+.wf-badge { flex-shrink: 0; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 10px; color: #fff;
+  background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.22); }
+.wf-badge.warn { color: #FFE2AE; background: rgba(255,203,117,.18); border-color: rgba(255,203,117,.38); }
+.wf-badge.ok { color: #B6F3D6; background: rgba(52,211,153,.18); border-color: rgba(52,211,153,.38); }
+.wf-mid { display: flex; align-items: center; gap: 10px; color: rgba(255,255,255,.7); }
+.wf-chip { flex-shrink: 0; }
+.wf-cuota { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.wf-cuota small { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: rgba(255,255,255,.62); }
+.wf-cuota b { font-size: 19px; font-weight: 800; color: #fff; letter-spacing: -.3px; }
+.wf-prog { display: flex; flex-direction: column; gap: 6px; }
+.wf-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+.wf-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #6EE7B7, #34D399); }
+.wf-legend { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 700; color: rgba(255,255,255,.74); }
+/* Bandeja de vidrio que asoma debajo de la tarjeta abierta */
+.wcard-tray { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; margin: -24px 8px 0; padding: 32px 10px 10px 8px;
+  border-radius: 0 0 20px 20px; background: var(--g-bg); border: 1px solid var(--g-bd); border-top: 0; box-shadow: var(--g-sh);
+  backdrop-filter: var(--g-blur); -webkit-backdrop-filter: var(--g-blur);
+  opacity: var(--e); transform: translateY(calc((1 - var(--e)) * -18px)); transition: opacity .3s ease, transform .38s cubic-bezier(.22,.9,.24,1); }
+.wcard-tray .d-edit, .wcard-tray .del { width: 44px; height: 44px; }
+.wcard-tray .deuda-accion { margin-left: auto; }
+.wcard.flash .wcard-face { animation: flashCard 1.1s ease; }
+@keyframes flashCard { 0% { box-shadow: 0 0 0 3px var(--accent), 0 16px 34px rgba(0,0,0,.32); } 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 16px 34px rgba(0,0,0,.32); } }
+.wallet-pila.quieta .wcard, .wallet-pila.quieta .wcard-tray { transition: none; }
+@media (prefers-reduced-motion: reduce) { .wcard, .wcard-tray { transition: none; } }
 .d-edit { border: 0; background: transparent; color: var(--muted); width: 36px; height: 36px; border-radius: 12px; display: flex; align-items: center; justify-content: center; padding: 0; }
 .d-edit:active { background: var(--track); }
-.deuda-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .deuda-accion { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pay-btn { border: 1px solid var(--btn-bd); background: var(--btn-bg); color: var(--btn-fg); box-shadow: var(--btn-sh); border-radius: 20px; height: 40px; padding: 0 16px; font-size: 13px; font-weight: 800; }
 .pay-btn:disabled { opacity: .4; }
-.revert-btn { border: 1px solid var(--gp-bd); background: var(--gp-bg); box-shadow: var(--gp-sh); color: var(--text); border-radius: 20px; height: 40px; padding: 0 14px; font-size: 13px; font-weight: 700; }
+.revert-btn { border: 1px solid var(--gp-bd); background: var(--gp-bg); box-shadow: var(--gp-sh); color: var(--text); border-radius: 20px; height: 40px; padding: 0 14px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .revert-btn:active { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .pend-row { padding: 12px 0; }
 
@@ -808,10 +856,10 @@ svg { flex-shrink: 0; }
   #gastosBody > .tip { grid-column: 1 / -1; }
   #gastosAddBtn { width: auto; justify-self: start; padding: 0 28px; }
 
-  /* Deudas: tarjetas en grilla */
+  /* Deudas: la billetera queda centrada con ancho de tarjeta */
   #vistaDeudas:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   #vistaDeudas > .hero, #vistaDeudas > .h2, #vistaDeudas > #deudasBody, #vistaDeudas > #deudasPendBody { grid-column: 1 / -1; }
-  #deudasBody { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+  #deudasBody.stack { width: 100%; max-width: 440px; justify-self: center; }
 
   /* Historial: buscador y filtros en una fila, días en dos columnas */
   #vistaHistorial:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; align-items: start; }
