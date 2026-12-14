@@ -419,6 +419,13 @@ svg { flex-shrink: 0; }
 .wf-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
 .wf-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #6EE7B7, #34D399); }
 .wf-legend { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 700; color: rgba(255,255,255,.74); }
+.wf-fin { margin-top: -2px; font-size: 11px; font-weight: 600; color: rgba(255,255,255,.6); }
+/* Selector de color en el formulario de deuda: muestra los mismos degradados que las tarjetas */
+.color-pick { display: flex; gap: 10px; flex-wrap: wrap; padding: 2px 0; }
+.cp-sw { width: 38px; height: 38px; border-radius: 12px; padding: 0; cursor: pointer;
+  background: linear-gradient(140deg, var(--wc1), var(--wc2)); border: 1px solid rgba(255,255,255,.25);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+.cp-sw.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Bandeja de vidrio que asoma debajo de la tarjeta abierta */
 .wcard-tray { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; margin: -24px 8px 0; padding: 32px 10px 10px 8px;
   border-radius: 0 0 20px 20px; background: var(--g-bg); border: 1px solid var(--g-bd); border-top: 0; box-shadow: var(--g-sh);

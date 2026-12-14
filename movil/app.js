@@ -3599,7 +3599,27 @@
   var WALLET_TONOS = ['grafito', 'bordo', 'marino', 'petroleo', 'oliva', 'ciruela'];
   var WALLET_CHIP = '<svg class="wf-chip" width="38" height="28" viewBox="0 0 38 28" aria-hidden="true"><rect x=".5" y=".5" width="37" height="27" rx="5" fill="#E2BF72" stroke="#A9843C"/><path d="M0 10h12M0 18h12M26 10h12M26 18h12M12 0v28M26 0v28" stroke="#A9843C" stroke-width="1"/></svg>';
   var WALLET_NFC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8.5 7a7 7 0 010 10M12 4.5a11 11 0 010 15M5 9.5a3.5 3.5 0 010 5"/></svg>';
+  var WALLET_NOMBRES_TONO = { grafito: 'Grafito', bordo: 'Bordó', marino: 'Azul marino', petroleo: 'Petróleo', oliva: 'Oliva', ciruela: 'Ciruela' };
   var walletM = null, walletRaf = 0;
+
+  // Color de la tarjeta: el que eligió el usuario o, si no eligió, uno fijo según su lugar en la lista
+  function tonoDeuda(d) {
+    if (d.color && WALLET_TONOS.indexOf(d.color) >= 0) return d.color;
+    var i = estado.deudas.indexOf(d);
+    return WALLET_TONOS[(i < 0 ? 0 : i) % WALLET_TONOS.length];
+  }
+
+  // Mes de la última cuota ("Jul 2027"), contando desde el mes que se está viendo.
+  // cuotaActual = cuotas ya pagadas; si la de este mes está pendiente, cuenta como una de las que faltan.
+  function finDeuda(d, pagada) {
+    if (!d.cuotaActual || !d.cuotaTotal || !mesActivo) return '';
+    var restan = d.cuotaTotal - d.cuotaActual;
+    if (restan <= 0) return '';
+    var off = pagada ? restan : restan - 1;
+    var a = parseInt(mesActivo.slice(0, 4), 10), m = parseInt(mesActivo.slice(5, 7), 10) - 1 + off;
+    a += Math.floor(m / 12); m = m % 12;
+    return MESES_CORTOS[m] + ' ' + a;
+  }
 
   function renderDeudas() {
     var body = document.getElementById('deudasBody');
@@ -3611,10 +3631,18 @@
       return;
     }
     var html = '';
-    estado.deudas.forEach(function (d, idx) {
-      var tono = WALLET_TONOS[idx % WALLET_TONOS.length];
-      var finalizada = d.cuotaActual && d.cuotaTotal && d.cuotaActual >= d.cuotaTotal;
+    // Orden de la pila: primero las que tienen la cuota del mes sin pagar, después las
+    // pagadas este mes y al final las saldadas (dentro de cada grupo, el orden en que se cargaron)
+    var lista = estado.deudas.map(function (d, i) {
+      var finalizada = !!(d.cuotaActual && d.cuotaTotal && d.cuotaActual >= d.cuotaTotal);
       var pagada = deudaPagadaEnMes(d.id, mesActivo);
+      return { d: d, i: i, finalizada: finalizada, pagada: pagada, grupo: finalizada ? 2 : (pagada ? 1 : 0) };
+    }).sort(function (x, y) { return x.grupo - y.grupo || x.i - y.i; });
+    lista.forEach(function (it, idx) {
+      var d = it.d;
+      var tono = tonoDeuda(d);
+      var finalizada = it.finalizada;
+      var pagada = it.pagada;
       var sub = d.cuotaActual && d.cuotaTotal ? 'Cuota ' + d.cuotaActual + ' de ' + d.cuotaTotal : 'Cuota mensual';
       var badge = finalizada ? '<span class="wf-badge ok">Saldada</span>'
         : (pagada ? '<span class="wf-badge ok">Pagada este mes</span>' : '<span class="wf-badge warn">Pendiente</span>');
@@ -3623,7 +3651,8 @@
         var p = Math.min(100, Math.round((d.cuotaActual / d.cuotaTotal) * 100));
         var restan = Math.max(0, d.cuotaTotal - d.cuotaActual);
         prog = '<span class="wf-prog"><span class="wf-bar"><i style="width:' + p + '%"></i></span>' +
-          '<span class="wf-legend"><span>' + p + '% pagado</span><span>' + (restan === 0 ? 'Sin cuotas pendientes' : 'Restan ' + restan + (restan === 1 ? ' cuota' : ' cuotas')) + '</span></span></span>';
+          '<span class="wf-legend"><span>' + p + '% pagado</span><span>' + (restan === 0 ? 'Sin cuotas pendientes' : 'Restan ' + restan + (restan === 1 ? ' cuota' : ' cuotas')) + '</span></span>' +
+          (finDeuda(d, pagada) ? '<span class="wf-fin">Termina en ' + finDeuda(d, pagada) + '</span>' : '') + '</span>';
       } else {
         prog = '<span class="wf-prog"><span class="wf-legend"><span>Sin plan de cuotas</span></span></span>';
       }
@@ -4792,6 +4821,8 @@
     if (edit && !d) return;
     var v = function (n) { return d && d[n] != null ? d[n] : ''; };
     var vNum = function (n) { return d && d[n] ? formatInput(d[n]) : ''; };
+    // Color: el actual de la tarjeta; una deuda nueva arranca con el que le tocaría en la rotación
+    var colorElegido = d ? tonoDeuda(d) : WALLET_TONOS[estado.deudas.length % WALLET_TONOS.length];
     abrirModal('<h3>' + (edit ? 'Editar deuda' : 'Agregar deuda') + '</h3><p class="sub">Tarjeta, préstamo o cuotas.</p>' +
       '<div class="field"><label>Nombre</label><input id="dNombre" placeholder="Ej: Tarjeta Visa Galicia" value="' + escapeAttr(v('nombre')) + '"></div>' +
       '<div class="field"><label>Saldo total que debés</label><input id="dSaldo" inputmode="numeric" placeholder="0" value="' + vNum('saldo') + '"></div>' +
@@ -4800,10 +4831,23 @@
         '<div class="field"><label>De cuántas</label><input id="dCuotaTot" inputmode="numeric" placeholder="opcional" value="' + (d && d.cuotaTotal ? d.cuotaTotal : '') + '"></div>' +
       '</div>' +
       '<div class="field"><label>Cuánto pagás por mes</label><input id="dCuotaMes" inputmode="numeric" placeholder="0" value="' + vNum('cuotaMensual') + '"></div>' +
+      '<div class="field"><label>Color de la tarjeta</label><div class="color-pick" role="radiogroup" aria-label="Color de la tarjeta">' +
+        WALLET_TONOS.map(function (t) {
+          var sel = t === colorElegido;
+          return '<button type="button" class="cp-sw t-' + t + (sel ? ' sel' : '') + '" data-tono="' + t + '" role="radio" aria-checked="' + sel + '" aria-label="' + WALLET_NOMBRES_TONO[t] + '" title="' + WALLET_NOMBRES_TONO[t] + '"></button>';
+        }).join('') + '</div></div>' +
       '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button>' +
       '<button class="btn btn-primary" id="mOk">' + (edit ? 'Guardar cambios' : 'Agregar') + '</button></div>');
     document.getElementById('mCancel').onclick = cerrarModal;
     document.getElementById('dNombre').focus();
+    document.querySelectorAll('.color-pick .cp-sw').forEach(function (b) {
+      b.addEventListener('click', function () {
+        colorElegido = b.getAttribute('data-tono');
+        document.querySelectorAll('.color-pick .cp-sw').forEach(function (x) {
+          var s = x === b; x.classList.toggle('sel', s); x.setAttribute('aria-checked', s ? 'true' : 'false');
+        });
+      });
+    });
     document.getElementById('mOk').onclick = function () {
       var nombre = document.getElementById('dNombre').value.trim();
       if (!nombre) { document.getElementById('dNombre').focus(); return; }
@@ -4814,12 +4858,14 @@
         saldo: parseNum(document.getElementById('dSaldo').value),
         cuotaActual: ca > 0 ? ca : null,
         cuotaTotal: ct > 0 ? ct : null,
-        cuotaMensual: parseNum(document.getElementById('dCuotaMes').value)
+        cuotaMensual: parseNum(document.getElementById('dCuotaMes').value),
+        color: colorElegido
       };
       if (edit) {
         d.nombre = datos.nombre; d.saldo = datos.saldo;
         d.cuotaActual = datos.cuotaActual; d.cuotaTotal = datos.cuotaTotal;
         d.cuotaMensual = datos.cuotaMensual;
+        d.color = datos.color;
         if (!(d.cuotaActual && d.cuotaTotal && d.cuotaActual >= d.cuotaTotal)) d.activa = true;
       } else {
         datos.id = uid(); datos.activa = true;
