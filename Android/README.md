@@ -40,7 +40,11 @@ Se agregan desde la pantalla de inicio (mantené apretado un espacio vacío → 
 
 **Estilo «Liquid Glass».** Los widgets usan el mismo lenguaje visual que la web: fondo de vidrio translúcido (degradado de luz, borde brillante y línea de brillo arriba), botones de vidrio y barras con degradado, en claro y oscuro (`values/colors.xml` y `values-night/colors.xml`, fondos en `drawable/widget_bg.xml` y `widget_btn.xml`). Android no deja desenfocar lo que hay detrás de un widget ni animarlo, así que el efecto es el vidrio sobre tu fondo de pantalla, sin desenfoque ni movimiento.
 
-**Animación de apertura.** Al abrir la app aparece el logo con un resorte suave y late mientras carga la web; cuando la web está lista, el logo se agranda y se disuelve y la web entra con un fundido (`MainActivity.mostrarVelo/quitarVelo`). Además hay transición de pantalla al abrir/cerrar (`res/anim`, tema `Theme.App`) y, en Android 12+, la pantalla de inicio del sistema con el logo sobre el verde de la app (`res/values-v31/themes.xml`).
+**Pantalla de carga.** Al abrir, `VeloCarga.kt` dibuja la pantalla de carga en el mismo estilo «Liquid Glass»: fondo con degradado y brillos que se mueven, el logo en un disco de vidrio con halo, un anillo que gira y el nombre de la app. Usa el tema (claro u oscuro) que la web avisó la última vez (`Puente.tema`), y se va cuando la web avisa que ya se dibujó (`Puente.listo`), sin esperar fotos ni tipografías. En Android 12+ la pantalla del sistema es solo el color de fondo (`carga_fondo`), así empalma sin saltos.
+
+**Pantalla completa (sin franja arriba).** La app se dibuja detrás de la barra de estado y de la de gestos (transparentes). `MainActivity` mide esas barras y se las pasa a la web como `--apk-top` / `--apk-bottom` (también por `Puente.insets()`); la web las usa en `--sa-top` / `--sa-bottom`. El teclado achica la web (padding con el alto del teclado). Los íconos de la barra se ponen oscuros en el tema claro.
+
+**Volver rápido.** La parte de la web que dibuja tiene prioridad alta aunque la app esté en segundo plano (`setRendererPriorityPolicy`), y si Android igual la cierra se arma de nuevo sin cerrar la app (`onRenderProcessGone`). La web recuerda la página y la altura donde estabas (12 horas) y el service worker guarda Chart.js, jsQR, supabase-js y la tipografía, así una apertura en frío no espera a la red.
 
 **Los widgets de Android no son en tiempo real.** Se dibujan desde la última copia guardada del resumen
 (`GET /resumen` de `gasto-rapido`) y esa copia se renueva:
