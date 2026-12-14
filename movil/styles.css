@@ -72,6 +72,10 @@ html {
   --text-mute: var(--muted); --cyan: var(--accentt); --amber: var(--warn);
   --mono: 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --nav-h: 96px;
+  /* Márgenes seguros (notch, barra de estado y barra de gestos). En el APK de Android la app se dibuja
+     detrás de las barras del sistema y el celular pasa la medida real en --apk-top / --apk-bottom. */
+  --sa-top: max(env(safe-area-inset-top, 0px), var(--apk-top, 0px));
+  --sa-bottom: max(env(safe-area-inset-bottom, 0px), var(--apk-bottom, 0px));
 }
 
 /* ---------- Base ---------- */
@@ -96,10 +100,10 @@ svg { flex-shrink: 0; }
 
 /* ---------- Estructura general ---------- */
 .shell { max-width: 480px; margin: 0 auto; min-height: 100vh; min-height: 100dvh; position: relative;
-  padding-bottom: calc(var(--nav-h) + 28px + env(safe-area-inset-bottom)); }
+  padding-bottom: calc(var(--nav-h) + 28px + var(--sa-bottom)); }
 .hdr {
   position: sticky; top: 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: calc(22px + env(safe-area-inset-top)) 18px 10px 20px;
+  padding: calc(22px + var(--sa-top)) 18px 10px 20px;
 }
 /* Velo difuso: el contenido se desvanece al pasar por debajo del encabezado */
 .hdr::before {
@@ -535,7 +539,7 @@ svg { flex-shrink: 0; }
 /* ---------- Navegación inferior + botones flotantes ---------- */
 /* Píldora de vidrio flotante (las mismas 5 pestañas de siempre). */
 .nav {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 130;
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + var(--sa-bottom)); z-index: 130;
   width: calc(100% - 32px); max-width: 448px; height: 68px; padding: 0 6px; border-radius: 34px;
   background: var(--g-bg); border: 1px solid var(--g-bd); box-shadow: var(--g-sh);
   display: flex; justify-content: space-around; align-items: center;
@@ -545,7 +549,7 @@ svg { flex-shrink: 0; }
   font-size: 10.5px; font-weight: 600; color: var(--muted); padding: 0; border-radius: 18px; text-decoration: none; }
 .navb.on, .navb.active { color: var(--accentt); font-weight: 700; background: transparent; }
 .fabs {
-  position: fixed; z-index: 140; right: max(16px, calc(50% - 240px + 16px)); bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
+  position: fixed; z-index: 140; right: max(16px, calc(50% - 240px + 16px)); bottom: calc(var(--nav-h) + 12px + var(--sa-bottom));
   display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
   /* El contenedor NO recibe toques: con el menú cerrado ocupa una zona grande de la pantalla y
      se comía los toques de lo que queda debajo (por ejemplo "Registrar pago" o el monto de un gasto). */
@@ -579,17 +583,17 @@ svg { flex-shrink: 0; }
 /* ---------- Escáner de QR ---------- */
 .qr-scan-back { position: fixed; inset: 0; z-index: 300; background: #000; display: none; flex-direction: column; }
 .qr-scan-back.open { display: flex; }
-.qr-scan-topbar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: calc(14px + env(safe-area-inset-top)) 16px 14px; color: #fff; font-weight: 700; }
+.qr-scan-topbar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: calc(14px + var(--sa-top)) 16px 14px; color: #fff; font-weight: 700; }
 .qr-scan-close { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; display: flex; align-items: center; justify-content: center; }
 .qr-scan-back video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .qr-scan-frame { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(70vw, 280px); height: min(70vw, 280px); border: 3px solid var(--accent); border-radius: 24px; box-shadow: 0 0 0 999px rgba(0,0,0,.45); }
-.qr-scan-hint { position: absolute; left: 0; right: 0; bottom: calc(32px + env(safe-area-inset-bottom)); text-align: center; color: #fff; font-size: 13px; font-weight: 600; padding: 0 24px; }
+.qr-scan-hint { position: absolute; left: 0; right: 0; bottom: calc(32px + var(--sa-bottom)); text-align: center; color: #fff; font-size: 13px; font-weight: 600; padding: 0 24px; }
 
 /* ---------- Modales ---------- */
 .modal-back { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: flex-end; justify-content: center; z-index: 250; }
 .modal-back.open { display: flex; }
 .modal {
-  width: 100%; max-width: 520px; padding: 22px 20px calc(22px + env(safe-area-inset-bottom)); background: var(--sheetbg); color: var(--text);
+  width: 100%; max-width: 520px; padding: 22px 20px calc(22px + var(--sa-bottom)); background: var(--sheetbg); color: var(--text);
   border: 1px solid var(--g-bd); border-bottom: 0; border-radius: 28px 28px 0 0; animation: sheetUp .22s cubic-bezier(.2,.7,.3,1);
   box-shadow: var(--g-sh); backdrop-filter: blur(30px) saturate(170%); -webkit-backdrop-filter: blur(30px) saturate(170%);
   max-height: 88vh; max-height: 88dvh; overflow-y: auto;
@@ -604,7 +608,7 @@ svg { flex-shrink: 0; }
 
 /* ---------- Toast + confeti ---------- */
 .toast {
-  position: fixed; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px); left: 50%; transform: translateX(-50%) translateY(20px);
+  position: fixed; bottom: calc(var(--nav-h) + var(--sa-bottom) + 76px); left: 50%; transform: translateX(-50%) translateY(20px);
   background: var(--text); color: var(--bgsolid); padding: 12px 20px; border-radius: 24px; font-size: 13.5px; font-weight: 700;
   box-shadow: 0 14px 34px rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; z-index: 400; max-width: calc(100vw - 32px); text-align: center;
 }
@@ -676,7 +680,7 @@ svg { flex-shrink: 0; }
 .asis { position: fixed; inset: 0; z-index: 230; display: none; background: var(--bgimg); background-color: var(--vozbg); }
 .asis.open { display: block; animation: asisIn .2s ease; }
 @keyframes asisIn { from { opacity: 0; } to { opacity: 1; } }
-.asis-view { position: absolute; inset: 0; display: none; flex-direction: column; max-width: 480px; margin: 0 auto; padding-top: env(safe-area-inset-top); }
+.asis-view { position: absolute; inset: 0; display: none; flex-direction: column; max-width: 480px; margin: 0 auto; padding-top: var(--sa-top); }
 .asis-view.on { display: flex; }
 .asis-chat { background: transparent; }
 .asis.modo-chat { background: var(--bgimg); background-color: var(--bgsolid); }
@@ -686,7 +690,7 @@ svg { flex-shrink: 0; }
 .vbtn.on { background: var(--text); color: var(--vozbg); }
 .v-top { display: flex; justify-content: flex-end; gap: 4px; padding: 22px 14px 0; }
 .v-mid { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 0 24px; }
-.v-bottom { display: flex; align-items: center; justify-content: space-between; padding: 0 28px calc(44px + env(safe-area-inset-bottom)); }
+.v-bottom { display: flex; align-items: center; justify-content: space-between; padding: 0 28px calc(44px + var(--sa-bottom)); }
 .cstatus { font-size: 15px; font-weight: 600; color: var(--muted); text-align: center; min-height: 22px; max-width: 320px; line-height: 1.4; }
 .vtext { max-width: 320px; max-height: 96px; overflow: hidden; text-align: center; font-size: 15px; font-weight: 500; color: var(--text); opacity: .85; line-height: 1.45; }
 
@@ -743,7 +747,7 @@ svg { flex-shrink: 0; }
 .chat-actions button:active { background: var(--track); }
 .chat-chips { display: flex; gap: 8px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none; }
 .chat-chips::-webkit-scrollbar { display: none; }
-.chat-input-bar { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 16px calc(20px + env(safe-area-inset-bottom)); height: 62px; padding: 0 8px 0 22px;
+.chat-input-bar { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 16px calc(20px + var(--sa-bottom)); height: 62px; padding: 0 8px 0 22px;
   background: var(--g-bg); border: 1px solid var(--g-bd); border-radius: 31px; box-shadow: var(--g-sh); backdrop-filter: var(--g-blur); -webkit-backdrop-filter: var(--g-blur); }
 .chat-input-bar input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 16px; color: var(--text); outline: none !important; box-shadow: none !important; -webkit-appearance: none; appearance: none; height: 100%; }
 .chat-input-bar input::placeholder { color: var(--muted); }
@@ -756,7 +760,7 @@ svg { flex-shrink: 0; }
 .chat-hist-backdrop { position: absolute; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .22s ease; z-index: 4; }
 .asis-chat.modo-historial .chat-hist-backdrop { opacity: 1; pointer-events: auto; }
 .chat-historial-lista { position: absolute; top: 0; left: 0; height: 100%; width: 82%; max-width: 320px; background: var(--sheet); border-right: 1px solid var(--glassb); box-shadow: 10px 0 28px rgba(0,0,0,.3);
-  overflow-y: auto; padding: calc(18px + env(safe-area-inset-top)) 14px 18px; z-index: 5; transform: translateX(-100%); transition: transform .25s cubic-bezier(.2,.7,.3,1); }
+  overflow-y: auto; padding: calc(18px + var(--sa-top)) 14px 18px; z-index: 5; transform: translateX(-100%); transition: transform .25s cubic-bezier(.2,.7,.3,1); }
 .asis-chat.modo-historial .chat-historial-lista { transform: translateX(0); }
 .chat-hist-nuevo { width: 100%; text-align: left; border: 1px dashed var(--accent); background: transparent; color: var(--accentt); border-radius: 18px; padding: 14px 16px; font-size: 14px; font-weight: 800; margin-bottom: 10px; min-height: 48px; }
 .chat-hist-item { width: 100%; text-align: left; background: var(--glass); border: 1px solid var(--glassb); border-radius: 18px; padding: 12px 16px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 3px; }
@@ -934,7 +938,7 @@ svg { flex-shrink: 0; }
 .bc-back { z-index: 400; }
 .bc-back.open { display: flex; }
 .bc-frame { width: min(84vw, 340px); height: min(36vw, 150px); border-radius: 16px; top: 38%; }
-.bc-sheet { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); background: rgba(10,20,15,.92); color: #fff; border-radius: 22px 22px 0 0; display: flex; flex-direction: column; gap: 10px; max-height: 60%; overflow-y: auto; }
+.bc-sheet { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(20px + var(--sa-bottom)); background: rgba(10,20,15,.92); color: #fff; border-radius: 22px 22px 0 0; display: flex; flex-direction: column; gap: 10px; max-height: 60%; overflow-y: auto; }
 .bc-hint { font-size: 13px; font-weight: 600; text-align: center; opacity: .9; }
 .bc-manual, .bc-fila { display: flex; gap: 8px; }
 .bc-sheet input { flex: 1; min-width: 0; height: 44px; border-radius: 14px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; padding: 0 12px; font-size: 16px; }

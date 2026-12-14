@@ -1,23 +1,23 @@
 package ar.misfinanzas.detector
 
 import android.Manifest
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.MediaStore
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -26,10 +26,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.ImageView
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 /**
  * La app completa: muestra la misma app web que se usa en iPhone (movil/) en una pantalla
@@ -41,8 +46,12 @@ class MainActivity : Activity() {
 
     private lateinit var web: WebView
     private lateinit var raiz: FrameLayout
-    private var velo: FrameLayout? = null            // pantalla de apertura (logo) que cubre la web mientras carga
-    private var pulso: ObjectAnimator? = null
+    private var velo: VeloCarga? = null              // pantalla de carga (logo, anillo) que cubre la web mientras abre
+    private var veloDesde = 0L
+    private var veloMinimoMs = 0L
+    // Alto de la barra de estado y de la barra de gestos, en píxeles CSS: la web los usa como margen seguro
+    @Volatile private var insetArriba = 0f
+    @Volatile private var insetAbajo = 0f
     private var archivoCb: ValueCallback<Array<Uri>>? = null
     private var fotoArchivo: File? = null
     private var fotoUri: Uri? = null
@@ -52,27 +61,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Avisos.crearCanal(this)
+        pantallaCompleta()
 
-        web = WebView(this)
-        web.setBackgroundColor(getColor(R.color.app_bg))
         raiz = FrameLayout(this)
-        raiz.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        crearWeb()
         setContentView(raiz)
-        mostrarVelo()
-
-        with(web.settings) {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false          // la pantalla "sin conexión" va por android_asset, que no lo necesita
-            allowContentAccess = false
-            setSupportMultipleWindows(false)
-            userAgentString = userAgentString + " MisFinanzasApk/2"
-        }
-        web.addJavascriptInterface(Puente(this), "MisFinanzasApk")
-        web.webViewClient = Cliente()
-        web.webChromeClient = Chrome()
-        web.setDownloadListener { url, _, contentDisposition, mime, _ -> descargar(url, contentDisposition, mime) }
+        escucharBarras()
+        // Si Android había cerrado la app en segundo plano, la carga se saca apenas la web esté lista
+        mostrarVelo(if (savedInstanceState != null) 250L else 750L)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -115,56 +111,148 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // ---------- Animación de apertura ----------
+    // ---------- La web ----------
 
-    /** El logo aparece con un resorte suave y late mientras carga la web; cuando la web está lista, se disuelve. */
-    private fun mostrarVelo() {
-        val dp = resources.displayMetrics.density
-        val v = FrameLayout(this)
-        v.setBackgroundColor(getColor(R.color.app_bg))
-        v.isClickable = true                      // no deja pasar toques a la web mientras tanto
-        val logo = ImageView(this)
-        logo.setImageResource(R.mipmap.ic_launcher)
-        logo.scaleType = ImageView.ScaleType.FIT_CENTER
-        val lado = (96 * dp).toInt()
-        v.addView(logo, FrameLayout.LayoutParams(lado, lado, Gravity.CENTER))
-        raiz.addView(v, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        velo = v
-
-        logo.alpha = 0f
-        logo.scaleX = 0.82f
-        logo.scaleY = 0.82f
-        logo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420)
-            .setInterpolator(OvershootInterpolator(1.2f))
-            .withEndAction {
-                if (velo != null) {
-                    pulso = ObjectAnimator.ofPropertyValuesHolder(
-                        logo,
-                        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.07f),
-                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.07f),
-                    ).apply {
-                        duration = 800
-                        repeatCount = ObjectAnimator.INFINITE
-                        repeatMode = ObjectAnimator.REVERSE
-                        start()
-                    }
-                }
-            }
-            .start()
-        v.postDelayed({ quitarVelo() }, 6000)    // por si la web demora: el velo nunca queda para siempre
+    private fun crearWeb() {
+        web = WebView(this)
+        web.setBackgroundColor(colorFondo(temaGuardado()))
+        raiz.addView(web, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        with(web.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false          // la pantalla "sin conexión" va por android_asset, que no lo necesita
+            allowContentAccess = false
+            setSupportMultipleWindows(false)
+            userAgentString = userAgentString + " MisFinanzasApk/3"
+        }
+        // Que Android no cierre la parte que dibuja la web apenas la app pasa a segundo plano: así al volver
+        // está todo como lo dejaste, sin recargar.
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        web.addJavascriptInterface(Puente(this), "MisFinanzasApk")
+        web.webViewClient = Cliente()
+        web.webChromeClient = Chrome()
+        web.setDownloadListener { url, _, contentDisposition, mime, _ -> descargar(url, contentDisposition, mime) }
     }
 
-    /** La web "florece" (entra con un poco de escala y transparencia) mientras el logo crece y se desvanece. */
+    /** Si Android igual cerró la parte que dibuja la web, se arma una nueva en vez de cerrar la app con error. */
+    private fun recrearWeb() {
+        val vieja = web
+        raiz.removeView(vieja)
+        vieja.destroy()
+        crearWeb()
+        mostrarVelo(250L)
+        cargarInicio()
+    }
+
+    // ---------- Pantalla completa: la app se dibuja detrás de la barra de estado (sin franja arriba) ----------
+
+    private fun pantallaCompleta() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        iconosBarras(temaGuardado())
+    }
+
+    /** Mide las barras del sistema y el teclado: las barras se pasan a la web, el teclado achica la web. */
+    private fun escucharBarras() {
+        ViewCompat.setOnApplyWindowInsetsListener(raiz) { v, ins ->
+            val barras = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val teclado = ins.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val dens = resources.displayMetrics.density
+            v.setPadding(0, 0, 0, teclado)
+            insetArriba = barras.top / dens
+            insetAbajo = if (teclado > 0) 0f else barras.bottom / dens
+            enviarInsets()
+            WindowInsetsCompat.Builder(ins).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
+        }
+        ViewCompat.requestApplyInsets(raiz)
+    }
+
+    fun insetsJson(): String = String.format(Locale.US, "{\"top\":%.1f,\"bottom\":%.1f}", insetArriba, insetAbajo)
+
+    private fun enviarInsets() {
+        if (!::web.isInitialized) return
+        val js = String.format(
+            Locale.US,
+            "(function(){var h=document.documentElement;if(!h)return;h.style.setProperty('--apk-top','%.1fpx');h.style.setProperty('--apk-bottom','%.1fpx');})()",
+            insetArriba, insetAbajo,
+        )
+        web.evaluateJavascript(js, null)
+    }
+
+    // ---------- Tema (claro / oscuro) ----------
+
+    private fun prefs() = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+
+    /** El tema que usó la web la última vez; si nunca avisó, el del sistema (igual que la web). */
+    private fun temaGuardado(): String {
+        val t = prefs().getString("tema", null)
+        if (t == "claro" || t == "oscuro") return t
+        val noche = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return if (noche) "oscuro" else "claro"
+    }
+
+    private fun colorFondo(tema: String): Int = if (tema == "claro") 0xFFEAF1F6.toInt() else getColor(R.color.app_bg)
+
+    /** Íconos de la barra de estado oscuros sobre el tema claro y blancos sobre el oscuro. */
+    private fun iconosBarras(tema: String) {
+        val c = WindowInsetsControllerCompat(window, window.decorView)
+        c.isAppearanceLightStatusBars = tema == "claro"
+        c.isAppearanceLightNavigationBars = tema == "claro"
+    }
+
+    /** La web avisa qué tema muestra (Puente.tema). */
+    fun aplicarTema(tema: String) {
+        if (tema != "claro" && tema != "oscuro") return
+        prefs().edit().putString("tema", tema).apply()
+        iconosBarras(tema)
+        if (::web.isInitialized) web.setBackgroundColor(colorFondo(tema))
+    }
+
+    // ---------- Pantalla de carga ----------
+
+    /** Muestra la pantalla de carga; se saca cuando la web avisa que está lista, después de [minimoMs]. */
+    private fun mostrarVelo(minimoMs: Long) {
+        velo?.let { raiz.removeView(it) }
+        val v = VeloCarga(this, temaGuardado() == "claro")
+        raiz.addView(v, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        velo = v
+        veloDesde = SystemClock.uptimeMillis()
+        veloMinimoMs = minimoMs
+        v.postDelayed({ if (velo === v) quitarVelo() }, 8000)    // por si la web demora: nunca queda para siempre
+    }
+
+    /** La web avisó que ya se dibujó (Puente.listo) o terminó de cargar. */
+    fun webLista() {
+        quitarVelo()
+    }
+
+    /** La web entra con un fundido suave mientras la pantalla de carga se disuelve. */
     private fun quitarVelo() {
         val v = velo ?: return
+        val falta = veloMinimoMs - (SystemClock.uptimeMillis() - veloDesde)
+        if (falta > 0) {
+            v.postDelayed({ if (velo === v) quitarVelo() }, falta)
+            return
+        }
         velo = null
-        pulso?.cancel()
         web.alpha = 0f
-        web.scaleX = 0.97f
-        web.scaleY = 0.97f
+        web.scaleX = 0.98f
+        web.scaleY = 0.98f
         web.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(DecelerateInterpolator()).start()
-        v.getChildAt(0)?.animate()?.scaleX(1.25f)?.scaleY(1.25f)?.alpha(0f)?.setDuration(320)?.start()
-        v.animate().alpha(0f).setDuration(420).withEndAction { raiz.removeView(v) }.start()
+        v.salir { raiz.removeView(v) }
     }
 
     // ---------- Qué abrir ----------
@@ -230,8 +318,18 @@ class MainActivity : Activity() {
             return true
         }
 
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            enviarInsets()
+        }
+
         override fun onPageFinished(view: WebView, url: String?) {
-            quitarVelo()   // la primera página lista (o la de "sin conexión") descubre la app
+            enviarInsets()
+            quitarVelo()   // por si la web no avisó antes (o es la pantalla de "sin conexión")
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (view === web) recrearWeb()
+            return true
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {

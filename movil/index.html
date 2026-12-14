@@ -33,6 +33,30 @@
 })();
 </script>
 
+<!-- APK de Android: la app se dibuja detrás de la barra de estado (sin franja arriba). El celular pasa la
+     altura real de las barras y la web le avisa el tema para poner los íconos de la barra claros u oscuros.
+     En el navegador o en iPhone no hace nada. -->
+<script>
+(function () {
+  var apk = window.MisFinanzasApk;
+  if (!apk) return;
+  var h = document.documentElement;
+  h.classList.add('apk');
+  try {
+    if (apk.insets) {
+      var i = JSON.parse(apk.insets());
+      h.style.setProperty('--apk-top', (Number(i.top) || 0) + 'px');
+      h.style.setProperty('--apk-bottom', (Number(i.bottom) || 0) + 'px');
+    }
+  } catch (e) {}
+  function avisarTema() {
+    try { if (apk.tema) apk.tema(h.classList.contains('claro') ? 'claro' : 'oscuro'); } catch (e) {}
+  }
+  avisarTema();
+  try { new MutationObserver(avisarTema).observe(h, { attributes: true, attributeFilter: ['class'] }); } catch (e) {}
+})();
+</script>
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -838,6 +862,10 @@
 <script src="app.js?v=61"></script>
 <script src="asistente-chat.js?v=1"></script>
 <script src="asistente.js?v=9"></script>
+<script>
+  // APK de Android: la app ya está dibujada, se puede sacar la pantalla de carga (sin esperar fotos ni fuentes)
+  try { if (window.MisFinanzasApk && window.MisFinanzasApk.listo) requestAnimationFrame(function () { window.MisFinanzasApk.listo(); }); } catch (e) {}
+</script>
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js'); });

@@ -8,6 +8,11 @@
 // una versión vieja del cascarón por un rato.
 const CACHE_VERSION = 'v87';
 const CACHE_NAME = 'mis-finanzas-' + CACHE_VERSION;
+// Librerías de afuera (Chart.js, jsQR, supabase-js) y la tipografía: se guardan aparte y se sirven desde el
+// celular mientras se actualizan por detrás. Sin esto, cada apertura en frío esperaba a la red antes de dibujar.
+// Nunca pasan por acá Supabase ni ningún dato: solo estos archivos estáticos.
+const CDN_CACHE = 'mis-finanzas-cdn-v1';
+const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 const ASSETS = [
   './',
   './index.html',
@@ -45,7 +50,7 @@ self.addEventListener('install', function (event) {
 self.addEventListener('activate', function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== CACHE_NAME; }).map(function (k) { return caches.delete(k); }));
+      return Promise.all(keys.filter(function (k) { return k !== CACHE_NAME && k !== CDN_CACHE; }).map(function (k) { return caches.delete(k); }));
     })
   );
   self.clients.claim();
@@ -84,12 +89,30 @@ self.addEventListener('notificationclick', function (event) {
 
 self.addEventListener('fetch', function (event) {
   const url = new URL(event.request.url);
-  if (url.origin !== location.origin) return; // CDNs, Supabase: siempre a la red
+  if (event.request.method !== 'GET') return;
+  if (CDN_HOSTS.indexOf(url.hostname) !== -1) {
+    event.respondWith(
+      caches.open(CDN_CACHE).then(function (cache) {
+        return cache.match(event.request).then(function (cached) {
+          const red = fetch(event.request).then(function (res) {
+            if (res && (res.ok || res.type === 'opaque')) cache.put(event.request, res.clone());
+            return res;
+          }).catch(function () { return cached; });
+          if (cached) { event.waitUntil(red.catch(function () {})); return cached; }
+          return red;
+        });
+      })
+    );
+    return;
+  }
+  if (url.origin !== location.origin) return; // Supabase y todo lo demás: siempre a la red
 
+  // Abrir la app con ?accion=..., ?pendiente=... (widgets, avisos) también sale del cascarón guardado
+  const esNavegacion = event.request.mode === 'navigate';
   event.respondWith(
-    caches.match(event.request).then(function (cached) {
+    caches.match(event.request, esNavegacion ? { ignoreSearch: true } : undefined).then(function (cached) {
       const red = fetch(event.request).then(function (res) {
-        if (res && res.ok) {
+        if (res && res.ok && !(esNavegacion && url.search)) {
           const copia = res.clone();
           caches.open(CACHE_NAME).then(function (cache) { cache.put(event.request, copia); });
         }

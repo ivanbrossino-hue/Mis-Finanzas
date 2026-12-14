@@ -132,7 +132,7 @@ html.claro .asis {
    =========================================================== */
 .as-chat.on { display: block; height: var(--vvh, 100%); overflow: hidden; }
 .as-main { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
-.as-head { display: flex; align-items: center; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 8px; flex: none; }
+.as-head { display: flex; align-items: center; gap: 10px; padding: calc(14px + var(--sa-top)) 16px 8px; flex: none; }
 .as-title { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 17px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .as-scroll { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .asis .chat-mensajes { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px 14px; display: flex; flex-direction: column; gap: 18px; scroll-behavior: auto; -webkit-overflow-scrolling: touch; }
@@ -248,7 +248,7 @@ html.claro .asis {
 .as-main-btn.off { opacity: .4; }
 .as-main-btn svg { animation: asPop .2s ease both; }
 .as-comp[data-estado="generando"] .as-ibtn.plain { opacity: .4; pointer-events: none; }
-.as-aviso { margin: 0; padding: 0 20px calc(10px + env(safe-area-inset-bottom)); text-align: center; font-size: 11.5px; color: var(--muted); flex: none; }
+.as-aviso { margin: 0; padding: 0 20px calc(10px + var(--sa-bottom)); text-align: center; font-size: 11.5px; color: var(--muted); flex: none; }
 .as-chat.arrastrando .as-comp { border-color: var(--as-g); box-shadow: 0 0 0 5px color-mix(in srgb, var(--as-g) 22%, transparent); }
 
 /* Adjuntos en la barra */
@@ -279,7 +279,7 @@ html.claro .asis {
 .as-comp[data-estado="dictando"] { border-color: color-mix(in srgb, var(--as-g) 70%, transparent); }
 
 /* ---------- Historial (panel lateral) ---------- */
-.as-side { position: absolute; top: 0; left: 0; bottom: 0; width: 84%; max-width: 330px; z-index: 6; display: flex; flex-direction: column; gap: 10px; padding: calc(18px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); background: var(--as-side); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-right: 1px solid var(--as-bd); box-shadow: 12px 0 34px rgba(0, 0, 0, .25); transform: translateX(-104%); transition: transform .3s cubic-bezier(.2, .8, .2, 1), visibility 0s .3s; visibility: hidden; }
+.as-side { position: absolute; top: 0; left: 0; bottom: 0; width: 84%; max-width: 330px; z-index: 6; display: flex; flex-direction: column; gap: 10px; padding: calc(18px + var(--sa-top)) 14px calc(14px + var(--sa-bottom)); background: var(--as-side); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-right: 1px solid var(--as-bd); box-shadow: 12px 0 34px rgba(0, 0, 0, .25); transform: translateX(-104%); transition: transform .3s cubic-bezier(.2, .8, .2, 1), visibility 0s .3s; visibility: hidden; }
 .as-chat.modo-historial .as-side { transform: none; visibility: visible; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .as-scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 10, 5, .42); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
 .as-chat.modo-historial .as-scrim { opacity: 1; pointer-events: auto; }
@@ -308,7 +308,7 @@ html.claro .asis {
 /* ---------- Hojas y diálogo ---------- */
 .as-sheet-back { position: absolute; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 10, 5, .45); opacity: 0; transition: opacity .2s ease; }
 .as-sheet-back.on { opacity: 1; }
-.as-sheet { width: 100%; max-width: 480px; max-height: 90%; overflow-y: auto; padding: 8px 18px calc(22px + env(safe-area-inset-bottom)); border-radius: 30px 30px 0 0; background: var(--as-sheet); border: 1px solid var(--as-bd); border-bottom: 0; transform: translateY(40px); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; gap: 6px; }
+.as-sheet { width: 100%; max-width: 480px; max-height: 90%; overflow-y: auto; padding: 8px 18px calc(22px + var(--sa-bottom)); border-radius: 30px 30px 0 0; background: var(--as-sheet); border: 1px solid var(--as-bd); border-bottom: 0; transform: translateY(40px); transition: transform .3s cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; gap: 6px; }
 .as-sheet-back.on .as-sheet { transform: none; }
 .as-sheet.tall { height: 88%; }
 .as-handle { align-self: center; width: 44px; height: 5px; border-radius: 3px; background: var(--track); margin: 2px 0 8px; flex: none; }
@@ -348,7 +348,7 @@ html.claro .asis {
    CONVERSACIÓN POR VOZ
    =========================================================== */
 .as-voz.on { display: flex; flex-direction: column; overflow: hidden; }
-.av-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: calc(14px + env(safe-area-inset-top)) 16px 4px; flex: none; position: relative; z-index: 2; }
+.av-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: calc(14px + var(--sa-top)) 16px 4px; flex: none; position: relative; z-index: 2; }
 .av-title { font-size: 17px; font-weight: 800; }
 .av-steps { display: inline-flex; padding: 4px; gap: 2px; border-radius: 24px; background: var(--as-surf); border: 1px solid var(--as-bd); box-shadow: var(--as-sh); }
 .av-steps span { padding: 8px 14px; border-radius: 20px; font-size: 13.5px; font-weight: 700; color: var(--muted); transition: background .25s ease, color .25s ease; }
@@ -365,7 +365,7 @@ html.claro .asis {
 .av-more .av-grip { animation: asSube 2.4s ease-in-out infinite; }
 @keyframes asSube { 0%, 100% { transform: translateY(0); opacity: .6; } 50% { transform: translateY(-4px); opacity: 1; } }
 .av-dots { display: flex; margin-top: 6px; }
-.av-bottom { display: flex; align-items: center; justify-content: space-between; padding: 10px 30px calc(30px + env(safe-area-inset-bottom)); flex: none; position: relative; z-index: 2; }
+.av-bottom { display: flex; align-items: center; justify-content: space-between; padding: 10px 30px calc(30px + var(--sa-bottom)); flex: none; position: relative; z-index: 2; }
 .av-bottom.one { justify-content: center; padding-left: 24px; padding-right: 24px; }
 .av-bottom.one .btnv { width: 100%; max-width: 420px; }
 .av-btn { width: 66px; height: 66px; border-radius: 50%; border: 1px solid var(--as-bd); background: var(--as-surf); color: var(--text); display: inline-flex; align-items: center; justify-content: center; padding: 0; box-shadow: var(--as-sh); transition: transform .18s cubic-bezier(.3, 1.5, .5, 1), background .2s ease, color .2s ease; }

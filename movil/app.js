@@ -2843,6 +2843,34 @@
       pt.textContent = TITULOS_PAGINA[vistaActual] === 'Mis Finanzas' ? 'Inicio' : (TITULOS_PAGINA[vistaActual] || '');
     }
   }
+  // ---- Volver a donde estabas: al reabrir la app (o si Android la cerró en segundo plano) vuelve a la
+  // misma página y a la misma altura, si pasaron menos de 12 horas. Se guarda solo en este dispositivo.
+  var LUGAR_KEY = 'misFinanzas_lugar', LUGAR_VIGENCIA_MS = 12 * 3600 * 1000, lugarTimer = null;
+  function guardarLugar() {
+    try {
+      localStorage.setItem(LUGAR_KEY, JSON.stringify({ p: vistaActual, y: Math.round(window.scrollY || 0), t: Date.now() }));
+    } catch (e) {}
+  }
+  function guardarLugarPronto() { clearTimeout(lugarTimer); lugarTimer = setTimeout(guardarLugar, 400); }
+  function restaurarLugar() {
+    var l = null;
+    try { l = JSON.parse(localStorage.getItem(LUGAR_KEY) || 'null'); } catch (e) {}
+    if (!l || typeof l.t !== 'number' || Date.now() - l.t > LUGAR_VIGENCIA_MS) return;
+    if (PAGINAS.indexOf(l.p) === -1) return;
+    if (l.p !== vistaActual) mostrarPagina(l.p);
+    var y = Number(l.y) || 0;
+    if (y > 0) {
+      // dos intentos: uno apenas se dibuja y otro cuando terminan de llegar los datos de la cuenta
+      requestAnimationFrame(function () { window.scrollTo(0, y); });
+      setTimeout(function () { if ((window.scrollY || 0) < 4) window.scrollTo(0, y); }, 900);
+    }
+  }
+  function escucharLugar() {
+    window.addEventListener('scroll', guardarLugarPronto, { passive: true });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') guardarLugar(); });
+    window.addEventListener('pagehide', guardarLugar);
+  }
+
   function mostrarPagina(nombre) {
     if (nombre !== 'ajustes') paginaAntesDeAjustes = nombre;
     vistaActual = nombre;
@@ -2871,6 +2899,7 @@
     if (nombre === 'historial') renderHistorial();
     else if (nombre === 'analiticas') renderAnaliticas();
     else if (nombre === 'ajustes') { renderAjustes(); renderAtajos(); }
+    guardarLugar();
   }
 
   // Solo recalcula números y gráficos (sin re-dibujar listas: no pierde el foco al tipear)
@@ -5660,6 +5689,9 @@
     var histBuscar = document.getElementById('histBuscar');
     if (histBuscar) histBuscar.addEventListener('input', function () { histLimite = 80; renderHistorial(); });
 
+    // Si se abrió con una acción (widget, aviso, atajo) manda la acción; si no, vuelve a donde estaba
+    if (!location.search) restaurarLugar();
+    escucharLugar();
     manejarAccesoDirecto();
     iniciarAuth(); // no hace nada si es el archivo local (file://)
   }
