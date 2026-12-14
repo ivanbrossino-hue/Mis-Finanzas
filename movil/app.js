@@ -5017,10 +5017,10 @@
 
   // Modal para agregar un gasto y mandarlo a la categoría elegida
   // Conceptos que más cargás (últimos 4 meses, al menos 2 veces): botones de un toque en "Agregar gasto"
+  // El concepto de una compra: el nombre de su fila (Verdulería, Nafta…) o, si fue a la fila general, la nota
   function conceptoDe(mv) {
-    var c = String(mv.nota || '').trim();
-    if (!c && mv.fila && mv.fila !== nombreAcumulador(mv.categoria)) c = String(mv.fila).trim();
-    return c;
+    if (mv.fila && mv.fila !== nombreAcumulador(mv.categoria)) return String(mv.fila).trim();
+    return String(mv.nota || '').trim();
   }
   function conceptosFavoritos() {
     var desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
@@ -5041,7 +5041,9 @@
   function ultimaCompraConConcepto(texto) {
     var k = normalizarTexto(texto || '');
     if (k.length < 3) return null;
-    var r = todosLosMovimientos().find(function (x) { return normalizarTexto(conceptoDe(x.mv)) === k; });
+    var r = todosLosMovimientos().find(function (x) {
+      return normalizarTexto(conceptoDe(x.mv)) === k || normalizarTexto(x.mv.nota || '') === k;
+    });
     return r ? r.mv : null;
   }
 
@@ -5451,7 +5453,7 @@
     t.appendChild(span); t.appendChild(b);
     t.classList.add('show', 'con-accion');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show', 'con-accion'); }, 6000);
+    toastTimer = setTimeout(function () { t.classList.remove('show', 'con-accion'); }, 9000);
   }
 
   // ============================================================
