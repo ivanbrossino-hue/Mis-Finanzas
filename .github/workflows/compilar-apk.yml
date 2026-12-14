@@ -4,9 +4,12 @@ name: Compilar APK
 on:
   push:
     branches: [claude/apk-compilar]
+permissions:
+  contents: write
 jobs:
   compilar:
     runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[apk]')"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -23,3 +26,12 @@ jobs:
           name: MisFinanzas-apk
           path: Android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+      - name: Dejar el APK en la rama (para bajarlo sin entrar a GitHub)
+        run: |
+          mkdir -p salida
+          cp Android/app/build/outputs/apk/debug/app-debug.apk salida/MisFinanzas.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f salida/MisFinanzas.apk
+          git commit -m "APK compilado [apk]"
+          git push
