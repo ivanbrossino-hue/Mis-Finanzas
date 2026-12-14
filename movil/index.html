@@ -38,7 +38,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link rel="stylesheet" href="styles.css?v=51">
+<link rel="stylesheet" href="styles.css?v=52">
 <link rel="stylesheet" href="asistente.css?v=1">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <style>
@@ -171,12 +171,13 @@
           <div style="display:flex;flex-direction:column;gap:10px">
             <div class="hero-ie">
               <div><div class="lab">Ingresos</div><div class="val ing" id="heroIng">$ 0</div></div>
-              <div style="text-align:right"><div class="lab">Gastos</div><div class="val gas" id="heroGas">$ 0</div></div>
+              <div style="text-align:right"><div class="lab" id="heroGasLab">Gastos</div><div class="val gas" id="heroGas">$ 0</div></div>
             </div>
             <div class="bar"><i id="heroBarFill" style="width:0%;background:var(--accent)"></i></div>
             <div class="hero-delta" id="heroBalDelta"></div>
           </div>
           <div class="k-sub" id="heroDesglose"></div>
+          <div class="hero-pron" id="heroPronostico" hidden></div>
           <div class="hero-actions">
             <button class="btnp" id="heroAddGasto" type="button">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Agregar gasto
@@ -202,6 +203,7 @@
             </div>
           </div>
           <div class="evo-canvas-wrap"><canvas id="evoChart" role="img" aria-label="Evolución de ingresos y gastos"></canvas></div>
+          <p class="note" id="evoNota" hidden style="margin:6px 0 0"></p>
         </section>
 
         <!-- Solo PC: calendario chico (esquina derecha) + movimientos -->
@@ -370,6 +372,7 @@
           <button class="chip" type="button" data-ir="presupuestosCard">Presupuestos</button>
           <button class="chip" type="button" data-ir="gastoDiasCard">Por día</button>
           <button class="chip" type="button" data-ir="simuladorCard">Inversión</button>
+          <button class="chip" type="button" data-ir="compMesesCard">Contra el mes pasado</button>
           <button class="chip" type="button" data-ir="recurrentesCard">Recurrentes</button>
           <button class="chip" type="button" id="exportarAnaliticasBtn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar
@@ -399,6 +402,11 @@
           <div id="presupuestosBody" style="display:flex;flex-direction:column;gap:16px"></div>
         </section>
 
+        <section class="card pad" id="compMesesCard">
+          <div class="h2">Contra el mes pasado</div>
+          <div id="compMesesBody"></div>
+        </section>
+
         <section class="card pad" id="flujoCard">
           <div class="card-head">
             <div class="h2">Ingresos y gastos por mes</div>
@@ -422,7 +430,7 @@
             <span class="badge b-ok">Estimación</span>
           </div>
           <div id="simuladorBody"></div>
-          <div class="note">Estimación con interés compuesto, sin impuestos ni inflación. No es una recomendación de inversión.</div>
+          <div class="note">Estimación con interés compuesto, sin impuestos. Poné el rendimiento y la inflación que esperás: "en pesos de hoy" descuenta la inflación. No es una recomendación de inversión.</div>
         </section>
 
         <section class="card pad" id="ultimosMovsCard">
@@ -818,7 +826,7 @@
 <script src="asistente-avatar.js?v=1"></script>
 <script src="asistente-datos.js?v=1"></script>
 <script src="asistente-adjuntos.js?v=1"></script>
-<script src="app.js?v=59"></script>
+<script src="app.js?v=60"></script>
 <script src="asistente-chat.js?v=1"></script>
 <script src="asistente.js?v=9"></script>
 <script>
