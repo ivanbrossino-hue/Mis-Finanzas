@@ -425,7 +425,8 @@ svg { flex-shrink: 0; }
   backdrop-filter: var(--g-blur); -webkit-backdrop-filter: var(--g-blur);
   opacity: var(--e); transform: translateY(calc((1 - var(--e)) * -18px)); transition: opacity .3s ease, transform .38s cubic-bezier(.22,.9,.24,1); }
 .wcard-tray .d-edit, .wcard-tray .del { width: 44px; height: 44px; }
-.wcard-tray .deuda-accion { margin-left: auto; }
+/* La acción principal va a la izquierda: a la derecha flotan los botones del asistente y de agregar */
+.wcard-tray .deuda-accion { order: -1; margin-right: 6px; }
 .wcard.flash .wcard-face { animation: flashCard 1.1s ease; }
 @keyframes flashCard { 0% { box-shadow: 0 0 0 3px var(--accent), 0 16px 34px rgba(0,0,0,.32); } 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 16px 34px rgba(0,0,0,.32); } }
 .wallet-pila.quieta .wcard, .wallet-pila.quieta .wcard-tray { transition: none; }
