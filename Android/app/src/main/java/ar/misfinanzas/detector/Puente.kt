@@ -61,6 +61,23 @@ class Puente(private val act: MainActivity) {
         Widgets.pedirRefresco(act, true)
     }
 
+    /** Alto de la barra de estado y de la de gestos (la app se dibuja detrás de ellas), para que la web deje el margen justo. */
+    @JavascriptInterface
+    fun insets(): String = act.insetsJson()
+
+    /** La web avisa su tema: los íconos de la barra de estado se ponen oscuros o claros y la carga usa ese tema. */
+    @JavascriptInterface
+    fun tema(t: String) {
+        if (t != "claro" && t != "oscuro") return
+        act.runOnUiThread { act.aplicarTema(t) }
+    }
+
+    /** La web ya se dibujó: se saca la pantalla de carga sin esperar fotos ni tipografías. */
+    @JavascriptInterface
+    fun listo() {
+        act.runOnUiThread { act.webLista() }
+    }
+
     @JavascriptInterface
     fun reintentar() {
         act.runOnUiThread { act.cargarInicio() }

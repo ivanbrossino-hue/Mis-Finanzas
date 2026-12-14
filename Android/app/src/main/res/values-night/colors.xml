@@ -14,4 +14,7 @@
     <color name="widget_btn_a">#33FFFFFF</color>
     <color name="widget_btn_b">#12FFFFFF</color>
     <color name="widget_btn_rim">#3DFFFFFF</color>
+
+    <!-- Fondo con el que abre la app (mismo tono que la pantalla de carga): claro, o oscuro con el modo noche -->
+    <color name="carga_fondo">#06231A</color>
 </resources>

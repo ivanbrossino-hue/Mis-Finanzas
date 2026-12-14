@@ -8,11 +8,12 @@
         <item name="android:textColorPrimary">@color/texto</item>
     </style>
 
-    <!-- App completa: fondo verde oscuro desde el primer instante (evita el destello blanco mientras carga la web) -->
+    <!-- App completa: se dibuja detrás de las barras del sistema (transparentes) y abre con el color de la
+         pantalla de carga, claro u oscuro según el celular, para que no haya destellos mientras carga la web -->
     <style name="Theme.App" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">@color/app_bg</item>
-        <item name="android:navigationBarColor">@color/app_bg</item>
-        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/carga_fondo</item>
         <item name="android:windowAnimationStyle">@style/Anim.App</item>
     </style>
 
