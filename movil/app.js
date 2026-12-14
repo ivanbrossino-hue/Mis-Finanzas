@@ -4108,14 +4108,21 @@
     var ant = mesAnteriorKey(mesActivo);
     if (!estado.meses[ant]) { body.innerHTML = '<p class="empty-hint">Hace falta el mes anterior cargado para comparar.</p>'; return; }
     var a = gastosPorCategoria(mesActivo), b = gastosPorCategoria(ant);
+    var enCurso = mesActivo === mesActualKey(), hoyD = new Date().getDate();
+    if (enCurso) {
+      // mes en curso: el mes pasado se mide hasta el mismo día, para comparar parejo
+      (estado.meses[ant].movimientos || []).forEach(function (mv) {
+        var d = parseInt(String(mv.fecha || '').split('-')[2], 10);
+        if (d > hoyD && b[mv.categoria] != null) b[mv.categoria] = Math.max(0, b[mv.categoria] - (Number(mv.monto) || 0));
+      });
+    }
     var filas = CATEGORIAS.map(function (c) { return { c: c, ahora: a[c.id] || 0, antes: b[c.id] || 0 }; })
       .filter(function (f) { return f.ahora || f.antes; })
       .map(function (f) { f.dif = f.ahora - f.antes; return f; })
       .sort(function (x, y) { return Math.abs(y.dif) - Math.abs(x.dif); });
     if (!filas.length) { body.innerHTML = '<p class="empty-hint">No hay gastos para comparar.</p>'; return; }
-    var enCurso = mesActivo === mesActualKey();
     var html = '<div class="rs" style="padding-bottom:6px">' + mesKeyLabel(mesActivo) + ' contra ' + mesKeyLabel(ant) +
-      (enCurso ? ' (este mes todavía está en curso)' : '') + '</div>';
+      (enCurso ? ', los dos hasta el día ' + hoyD : '') + '</div>';
     html += filas.slice(0, 6).map(function (f, i) {
       var sube = f.dif > 0, pct = f.antes > 0 ? Math.round(Math.abs(f.dif) / f.antes * 100) : null;
       var color = f.dif === 0 ? 'var(--muted)' : (sube ? 'var(--badt)' : 'var(--okt)');
@@ -4156,7 +4163,9 @@
     ventana.forEach(function (k) {
       (estado.meses[k].movimientos || []).forEach(function (mv) {
         if (mv.categoria === 'ahorro') return;
-        var nombre = String(mv.nota || '').trim();
+        // el concepto: la fila si es propia (ej. "Netflix"), o la nota si la fila es el acumulador genérico ("Compras")
+        var fila = String(mv.fila || '').trim();
+        var nombre = (fila && fila !== nombreAcumulador(mv.categoria) ? fila : String(mv.nota || '').trim());
         if (!nombre || nombre.length < 3) return;
         var clave = normalizarTexto(nombre).replace(/[0-9]+/g, '').trim();
         if (!clave) return;
@@ -4180,7 +4189,9 @@
 
   function renderRecurrentes() {
     var body = document.getElementById('recurrentesBody');
-    var lista = detectarRecurrentes(), subs = detectarSuscripciones();
+    var lista = detectarRecurrentes();
+    var nombresFijos = lista.map(function (g) { return normalizarTexto(g.nombre); });
+    var subs = detectarSuscripciones().filter(function (x) { return nombresFijos.indexOf(normalizarTexto(x.nombre)) < 0; });
     if (!lista.length && !subs.length) {
       body.innerHTML = '<p class="empty-hint">Todavía no hay suficiente historial para detectar recurrentes (hace falta al menos 2 meses seguidos).</p>';
       return;
