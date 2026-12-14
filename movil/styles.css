@@ -494,12 +494,12 @@ svg { flex-shrink: 0; }
 /* Simulador */
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-.field input, .field select, .sim-field input {
+.field input, .field select, .sim-field input, .cat-nombre-row input, #mVence {
   width: 100%; border: 1px solid var(--glassb); border-radius: 14px; padding: 12px 14px; font-size: 16px; font-weight: 600;
   background: var(--glass2); color: var(--text); min-height: 48px;
 }
-.field input::placeholder, .sim-field input::placeholder { color: var(--muted); font-weight: 500; }
-.field input:focus, .field select:focus, .sim-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.field input::placeholder, .sim-field input::placeholder, .cat-nombre-row input::placeholder, #mVence::placeholder { color: var(--muted); font-weight: 500; }
+.field input:focus, .field select:focus, .sim-field input:focus, .cat-nombre-row input:focus, #mVence:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .field-row, .sim-row { display: flex; gap: 10px; }
 .field-row .field, .sim-row .sim-field { flex: 1; min-width: 0; }
 .sim-field { margin-bottom: 12px; }
@@ -1015,4 +1015,4 @@ svg { flex-shrink: 0; }
 .respaldo-row { gap: 8px; margin-bottom: 8px; align-items: center; }
 .cat-nombres { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; max-height: 52vh; overflow-y: auto; }
 .cat-nombre-row { display: flex; align-items: center; gap: 10px; }
-.cat-nombre-row input { flex: 1; min-width: 0; }
+.cat-nombre-row input { flex: 1; min-width: 0; width: auto; min-height: 42px; padding: 9px 12px; font-size: 15px; }

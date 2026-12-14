@@ -3701,7 +3701,7 @@
     var g = buscarItem('gasto', id); if (!g) return;
     var v = venceDe(g);
     abrirModal('<h3>¿Qué día vence?</h3><p class="sub">' + escapeHtml(g.nombre || 'Este gasto') + '. Se usa el mismo día los meses que siguen.</p>' +
-      '<input id="mVence" type="number" style="width:100%" min="1" max="31" inputmode="numeric" placeholder="Ej: 10" value="' + (v || '') + '">' +
+      '<input id="mVence" type="number" min="1" max="31" inputmode="numeric" placeholder="Ej: 10" value="' + (v || '') + '">' +
       '<div class="modal-actions">' + (v ? '<button class="btn btn-ghost" id="mVenceQuitar">Quitar</button>' : '<button class="btn btn-ghost" id="mVenceCancel">Cancelar</button>') +
       '<button class="btn btn-primary" id="mVenceOk">Guardar</button></div>');
     var inp = document.getElementById('mVence'); inp.focus();
