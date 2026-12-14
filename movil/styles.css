@@ -866,7 +866,8 @@ svg { flex-shrink: 0; }
 
   /* Deudas: la billetera queda centrada con ancho de tarjeta */
   #vistaDeudas:not(.view-hidden) { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-  #vistaDeudas > .hero, #vistaDeudas > .h2, #vistaDeudas > #deudasBody, #vistaDeudas > #deudasPendBody { grid-column: 1 / -1; }
+  #vistaDeudas > .hero, #vistaDeudas > .h2, #vistaDeudas > #deudasBody, #vistaDeudas > #deudasPendBody, #vistaDeudas > #estrategiaCard { grid-column: 1 / -1; }
+  .desk-row.r5 { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
   #deudasBody.stack { width: 100%; max-width: 440px; justify-self: center; }
 
   /* Historial: buscador y filtros en una fila, días en dos columnas */
@@ -1016,3 +1017,23 @@ svg { flex-shrink: 0; }
 .cat-nombres { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; max-height: 52vh; overflow-y: auto; }
 .cat-nombre-row { display: flex; align-items: center; gap: 10px; }
 .cat-nombre-row input { flex: 1; min-width: 0; width: auto; min-height: 42px; padding: 9px 12px; font-size: 15px; }
+
+/* Funciones nuevas (14/12/2026): vencimientos, estrategia, compartidos, metas, resumen del mes, pesos de hoy */
+#resumenMesCard[hidden], #estrategiaCard[hidden], #estrategiaH2[hidden] { display: none !important; }
+.venc-row { padding: 9px 0; gap: 10px; }
+.venc-dia { width: 34px; height: 34px; flex: none; border-radius: 11px; background: var(--track); display: grid; place-items: center; font-size: 14px; }
+.venc-row .fila-chip { flex: none; }
+.estr-top .rt b { font-weight: 800; }
+.estr-top .rs { margin-top: 4px; line-height: 1.45; }
+.comp-saldo { font-size: 18px; font-weight: 800; padding: 2px 0 8px; letter-spacing: -.3px; }
+.ibtn.ibtn-sm { width: 32px; height: 32px; flex: none; }
+.meta-nombre { display: block; text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.meta-row { padding: 8px 0; }
+.check-row { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; margin: 4px 0 8px; cursor: pointer; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+.resmes-l { margin: 0 0 8px; font-size: 14.5px; line-height: 1.5; }
+.resmes-tip { color: var(--muted); }
+.infl-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.infl-mes { width: 34px; flex: none; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: capitalize; }
+.infl-row .bar { flex: 1; }
+.infl-val { width: 118px; flex: none; text-align: right; font-size: 13px; line-height: 1.25; }

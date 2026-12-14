@@ -2824,11 +2824,16 @@
   }
   function deudaPagadaEnMes(id, k) { return !!pagosDelMes(k)[id]; }
   // Suma de las cuotas que YA marcaste como pagadas este mes (lo que se descuenta del disponible)
+  // Desde el 14/12/2026 cada pago guarda el monto de la cuota de ese momento: así un mes viejo no
+  // cambia si después editás la cuota o borrás la deuda. Los pagos anteriores usan la cuota actual.
+  function montoPago(id, p) {
+    if (p && Number(p.monto) > 0) return Number(p.monto);
+    var d = estado.deudas.find(function (x) { return x.id === id; });
+    return d ? Number(d.cuotaMensual) || 0 : 0;
+  }
   function cuotasPagadas(k) {
     var pagos = pagosDelMes(k), total = 0;
-    estado.deudas.forEach(function (d) {
-      if (pagos[d.id]) total += Number(d.cuotaMensual) || 0;
-    });
+    Object.keys(pagos).forEach(function (id) { total += montoPago(id, pagos[id]); });
     return total;
   }
   function balanceMes(k) {
@@ -2883,6 +2888,7 @@
     renderGastos();
     renderIngresos();
     renderDeudas();
+    renderFuncionesNuevas();
     if (vistaActual === 'historial') renderHistorial();
     else if (vistaActual === 'analiticas') renderAnaliticas();
   }
@@ -4102,7 +4108,7 @@
     var pagos = pagosDelMes(mesActivo);
     if (pagos[id]) return; // ya está marcada como pagada este mes
     // guardamos los valores previos para poder revertir exactamente
-    pagos[id] = { cuotaActual: d.cuotaActual, saldo: d.saldo, activa: d.activa };
+    pagos[id] = { cuotaActual: d.cuotaActual, saldo: d.saldo, activa: d.activa, monto: Number(d.cuotaMensual) || 0, fecha: isoHoyApp() };
     var saldada = false;
     d.saldo = Math.max(0, (Number(d.saldo) || 0) - (Number(d.cuotaMensual) || 0));
     if (d.cuotaActual && d.cuotaTotal) {
@@ -4123,6 +4129,7 @@
     var pagos = pagosDelMes(mesActivo);
     if (!d || !pagos[id]) return;
     var prev = pagos[id];
+    var devuelto = montoPago(id, prev);
     d.cuotaActual = prev.cuotaActual;
     d.saldo = prev.saldo;
     d.activa = prev.activa;
@@ -4130,7 +4137,425 @@
     guardar(); render(false);
     var row = document.querySelector('.wcard[data-id="' + id + '"]');
     if (row) row.classList.add('flash');
-    toast('Pago revertido · te devolví ' + fmt(d.cuotaMensual));
+    toast('Pago revertido · te devolví ' + fmt(devuelto));
+  }
+
+  // ============================================================
+  //  FUNCIONES NUEVAS (14/12/2026): vencimientos, estrategia de deudas,
+  //  gastos compartidos, metas de ahorro, resumen del mes y pesos de hoy.
+  //  Todo vive en campos nuevos de `estado` (compartido, metas, ipcMensual):
+  //  la sincronización los conserva sin cambios en la base.
+  // ============================================================
+  var MESES_LARGOS_MIN = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function nombreMesMin(k) { return MESES_LARGOS_MIN[parseInt(k.split('-')[1], 10) - 1]; }
+  function sumarMeses(k, n) {
+    var p = k.split('-'), a = parseInt(p[0], 10), m = parseInt(p[1], 10) - 1 + n;
+    a += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    return a + '-' + String(m + 1).padStart(2, '0');
+  }
+  function mesesEntre(desde, hasta) {
+    var a = desde.split('-'), b = hasta.split('-');
+    return (parseInt(b[0], 10) - parseInt(a[0], 10)) * 12 + (parseInt(b[1], 10) - parseInt(a[1], 10));
+  }
+
+  // ---- Próximos vencimientos: gastos fijos con día + cuotas con día ----
+  function vencimientosDelMes(k) {
+    var m = estado.meses[k]; var out = [], sinFecha = 0;
+    if (m) {
+      var cpf = comprasPorFila(m);
+      var mesAntes = mesActivo; mesActivo = k; // venceDe mira los meses anteriores al activo
+      (m.gastos || []).forEach(function (g) {
+        if (!esGastoFijo(g, cpf[g.id])) return;
+        var v = venceDe(g);
+        if (!v) { if (!g.pagado) sinFecha++; return; }
+        out.push({ tipo: 'fijo', id: g.id, nombre: g.nombre || getCatNombre(g.categoria), monto: Number(g.monto) || 0, dia: v, pagado: !!g.pagado });
+      });
+      mesActivo = mesAntes;
+    }
+    estado.deudas.forEach(function (d) {
+      if (d.activa === false || !(Number(d.cuotaMensual) > 0)) return;
+      var pagada = deudaPagadaEnMes(d.id, k);
+      if (!d.vence) { if (!pagada) sinFecha++; return; }
+      out.push({ tipo: 'cuota', id: d.id, nombre: d.nombre, monto: Number(d.cuotaMensual) || 0, dia: d.vence, pagado: pagada });
+    });
+    out.sort(function (a, b) { return (a.pagado - b.pagado) || (a.dia - b.dia); });
+    return { items: out, sinFecha: sinFecha };
+  }
+  function renderVencimientos() {
+    var body = document.getElementById('vencBody'); if (!body) return;
+    var k = mesActivo, esActual = k === mesActualKey(), hoyD = new Date().getDate();
+    var tit = document.getElementById('vencTitulo');
+    if (tit) tit.textContent = esActual ? 'Próximos vencimientos' : 'Vencimientos de ' + nombreMesMin(k);
+    var r = vencimientosDelMes(k);
+    if (!r.items.length) {
+      body.innerHTML = '<p class="empty-hint" style="padding:6px 0 2px">' + (r.sinFecha
+        ? 'Poné el día de vencimiento en tus gastos fijos (en Gastos) y en cada deuda, y acá vas a ver qué sale antes de cobrar.'
+        : 'No hay gastos fijos ni cuotas este mes.') + '</p>';
+      return;
+    }
+    var faltan = r.items.filter(function (x) { return !x.pagado; });
+    var totalFalta = faltan.reduce(function (s, x) { return s + x.monto; }, 0);
+    var html = '<div class="rs" style="padding-bottom:4px">' + (faltan.length
+      ? 'Faltan ' + faltan.length + ' por ' + fmt(totalFalta)
+      : 'Pagaste todo lo que tiene fecha') + '</div>';
+    html += r.items.slice(0, 7).map(function (x, i) {
+      var estadoTxt, color = 'var(--muted)';
+      if (x.pagado) { estadoTxt = 'Pagado'; color = 'var(--okt)'; }
+      else if (!esActual) { estadoTxt = (k < mesActualKey() ? 'Quedó sin pagar' : 'Vence el ' + x.dia); if (k < mesActualKey()) color = 'var(--badt)'; }
+      else if (x.dia < hoyD) { estadoTxt = 'Venció el ' + x.dia; color = 'var(--badt)'; }
+      else if (x.dia === hoyD) { estadoTxt = 'Vence hoy'; color = 'var(--badt)'; }
+      else if (x.dia - hoyD <= 3) { estadoTxt = 'Vence el ' + x.dia + (x.dia - hoyD === 1 ? ' (mañana)' : ''); color = 'var(--warnt, var(--badt))'; }
+      else estadoTxt = 'Vence el ' + x.dia;
+      var accion = x.pagado ? '<span class="radio on" role="img" aria-label="Pagado">' + ico('check', 14, 3.4) + '</span>'
+        : '<button class="fila-chip" type="button" data-vpagar="' + x.tipo + ':' + x.id + '">Pagué</button>';
+      return (i ? '<hr class="sep">' : '') + '<div class="row venc-row"><div class="venc-dia"><b>' + x.dia + '</b></div>' +
+        '<div class="grow"><div class="rt">' + escapeHtml(x.nombre) + '</div><div class="rs" style="color:' + color + '">' + estadoTxt + (x.tipo === 'cuota' ? ' · cuota' : '') + '</div></div>' +
+        '<div class="amt">' + fmt(x.monto) + '</div>' + accion + '</div>';
+    }).join('');
+    if (r.items.length > 7) html += '<div class="rs" style="padding-top:6px">Y ' + (r.items.length - 7) + ' más.</div>';
+    if (r.sinFecha) html += '<div class="rs" style="padding-top:8px">' + r.sinFecha + (r.sinFecha === 1 ? ' pago todavía no tiene' : ' pagos todavía no tienen') + ' día de vencimiento.</div>';
+    body.innerHTML = html;
+    body.querySelectorAll('[data-vpagar]').forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute('data-vpagar').split(':'), tipo = p[0], id = p.slice(1).join(':');
+        if (tipo === 'cuota') { registrarPago(id); return; }
+        var g = ((estado.meses[mesActivo] || {}).gastos || []).find(function (x) { return x.id === id; });
+        if (!g) return;
+        g.pagado = true; guardar(); render(false);
+        toastAccion('Marcaste ' + (g.nombre || 'el gasto') + ' como pagado', 'Deshacer', function () { g.pagado = false; guardar(); render(false); });
+      };
+    });
+  }
+
+  // ---- Qué deuda conviene adelantar ----
+  // Con tasas cargadas: la de más interés primero (método avalancha). Sin tasas: la de menor saldo
+  // primero (bola de nieve), porque se termina antes y libera su cuota.
+  function mesesRestantesDeuda(d) {
+    if (d.cuotaActual && d.cuotaTotal) return Math.max(0, d.cuotaTotal - d.cuotaActual);
+    var c = Number(d.cuotaMensual) || 0;
+    return c > 0 ? Math.ceil((Number(d.saldo) || 0) / c) : 0;
+  }
+  function renderEstrategiaDeudas() {
+    var body = document.getElementById('estrategiaBody'); if (!body) return;
+    var lista = estado.deudas.filter(function (d) { return d.activa !== false && (Number(d.saldo) || 0) > 0; });
+    var card = document.getElementById('estrategiaCard'), h = document.getElementById('estrategiaH2');
+    var mostrar = lista.length >= 1;
+    if (card) card.hidden = !mostrar; if (h) h.hidden = !mostrar;
+    if (!mostrar) { body.innerHTML = ''; return; }
+    var conTasa = lista.filter(function (d) { return Number(d.tasa) > 0; });
+    var html;
+    if (conTasa.length) {
+      var orden = conTasa.slice().sort(function (a, b) { return b.tasa - a.tasa; });
+      var top = orden[0], n = mesesRestantesDeuda(top), i = top.tasa / 100 / 12;
+      var extra = Math.min(Number(top.cuotaMensual) || Number(top.saldo) || 0, Number(top.saldo) || 0);
+      var ahorro = n > 0 ? Math.round(extra * (Math.pow(1 + i, n) - 1)) : 0;
+      html = '<div class="estr-top"><div class="rt">Adelantá primero <b>' + escapeHtml(top.nombre) + '</b></div>' +
+        '<div class="rs">Es la que más interés te cobra (' + String(top.tasa).replace('.', ',') + '% anual).' +
+        (ahorro > 0 ? ' Si le adelantás ' + fmt(extra) + ' te ahorrás unos ' + fmt(ahorro) + ' de intereses (estimado).' : '') + '</div></div>';
+      if (orden.length > 1) html += '<div class="rs" style="padding-top:8px">Después: ' + orden.slice(1).map(function (d) { return escapeHtml(d.nombre) + ' (' + String(d.tasa).replace('.', ',') + '%)'; }).join(', ') + '.</div>';
+      var sinTasa = lista.length - conTasa.length;
+      if (sinTasa) html += '<div class="rs" style="padding-top:6px">' + sinTasa + (sinTasa === 1 ? ' deuda no tiene' : ' deudas no tienen') + ' el interés cargado y no entra en la cuenta.</div>';
+    } else {
+      var chica = lista.slice().sort(function (a, b) { return (Number(a.saldo) || 0) - (Number(b.saldo) || 0); })[0];
+      var nR = mesesRestantesDeuda(chica);
+      html = '<div class="estr-top"><div class="rt">Adelantá primero <b>' + escapeHtml(chica.nombre) + '</b></div>' +
+        '<div class="rs">Es la que menos te falta (' + fmt(chica.saldo) + '). Al terminarla te quedan libres ' + fmt(chica.cuotaMensual) + ' por mes' +
+        (nR > 0 ? ', que hoy pagarías hasta ' + mesKeyLabel(sumarMeses(mesActualKey(), nR - 1)).toLowerCase() : '') + '.</div></div>' +
+        '<div class="rs" style="padding-top:8px">Si cargás el interés anual de cada deuda (tocá la tarjeta y Editar), te digo cuál te cuesta más.</div>';
+    }
+    body.innerHTML = html;
+  }
+
+  // ---- Gastos compartidos ----
+  // movs: { id, fecha, tipo: 'gasto'|'pase', concepto, monto, pago: 0|1, reparto: 'mitad'|'otro' }
+  // saldo > 0: personas[1] le debe a personas[0]; saldo < 0: al revés.
+  function compartido() {
+    if (!estado.compartido) estado.compartido = { personas: [nombreCortoUsuario() || 'Yo', 'Abi'], movs: [] };
+    if (!estado.compartido.movs) estado.compartido.movs = [];
+    return estado.compartido;
+  }
+  function yoIdx() {
+    var c = estado.compartido, yo = nombreCortoUsuario();
+    if (c && yo && normalizarTexto(c.personas[1] || '') === normalizarTexto(yo)) return 1;
+    return 0;
+  }
+  function saldoCompartido() {
+    var c = estado.compartido; if (!c) return 0;
+    return (c.movs || []).reduce(function (s, mv) {
+      var monto = Number(mv.monto) || 0, signo = mv.pago === 1 ? -1 : 1;
+      if (mv.tipo === 'pase') return s + signo * monto;
+      return s + signo * (mv.reparto === 'otro' ? monto : monto / 2);
+    }, 0);
+  }
+  function textoSaldo(c, saldo) {
+    if (Math.abs(saldo) < 1) return 'Están a mano';
+    var deudor = saldo > 0 ? c.personas[1] : c.personas[0], acreedor = saldo > 0 ? c.personas[0] : c.personas[1];
+    return escapeHtml(deudor) + ' le debe ' + fmt(Math.abs(saldo)) + ' a ' + escapeHtml(acreedor);
+  }
+  function renderCompartido() {
+    var body = document.getElementById('compBody'); if (!body) return;
+    var c = estado.compartido, otro = c ? c.personas[1 - yoIdx()] : 'Abi';
+    var tit = document.getElementById('compTitulo'); if (tit) tit.textContent = 'Gastos con ' + otro;
+    var fab = document.getElementById('fabPase'); if (fab) fab.lastChild.textContent = 'Pasé plata a ' + otro;
+    var movs = (c && c.movs) || [];
+    if (!movs.length) {
+      body.innerHTML = '<p class="empty-hint" style="padding:6px 0 10px">Anotá lo que pagan entre los dos y te digo quién le debe a quién.</p>' +
+        '<div class="row" style="gap:8px"><button class="btng btn-sm" type="button" id="compAgregar">Agregar gasto compartido</button></div>';
+    } else {
+      var saldo = saldoCompartido();
+      var html = '<div class="comp-saldo" style="color:' + (Math.abs(saldo) < 1 ? 'var(--okt)' : 'var(--text)') + '">' + textoSaldo(c, saldo) + '</div>';
+      html += movs.slice().sort(function (a, b) { return String(b.fecha).localeCompare(String(a.fecha)); }).slice(0, 4).map(function (mv, i) {
+        var quien = escapeHtml(c.personas[mv.pago] || '');
+        var det = mv.tipo === 'pase' ? quien + ' le pasó plata a ' + escapeHtml(c.personas[1 - mv.pago] || '')
+          : 'Pagó ' + quien + (mv.reparto === 'otro' ? ', era todo de ' + escapeHtml(c.personas[1 - mv.pago] || '') : ', a medias');
+        return (i ? '<hr class="sep">' : '') + '<div class="row" style="padding:8px 0"><div class="grow"><div class="rt">' + escapeHtml(mv.concepto || (mv.tipo === 'pase' ? 'Transferencia' : 'Gasto')) + '</div>' +
+          '<div class="rs">' + fechaCortaApp(mv.fecha) + ' · ' + det + '</div></div><div class="amt">' + fmt(mv.monto) + '</div>' +
+          '<button class="ibtn ibtn-sm" type="button" data-compborrar="' + mv.id + '" aria-label="Borrar">' + ico('x', 16, 2.4) + '</button></div>';
+      }).join('');
+      if (movs.length > 4) html += '<div class="rs" style="padding-top:4px">Y ' + (movs.length - 4) + ' más.</div>';
+      html += '<div class="row" style="gap:8px;padding-top:10px;flex-wrap:wrap"><button class="btng btn-sm" type="button" id="compAgregar">Agregar gasto</button>' +
+        '<button class="btng btn-sm" type="button" id="compPase">Pasé plata</button>' +
+        (Math.abs(saldo) >= 1 ? '<button class="btng btn-sm" type="button" id="compSaldar">Saldar</button>' : '') + '</div>';
+      body.innerHTML = html;
+    }
+    var bA = document.getElementById('compAgregar'); if (bA) bA.onclick = function () { modalCompartido('gasto'); };
+    var bP = document.getElementById('compPase'); if (bP) bP.onclick = function () { modalCompartido('pase'); };
+    var bS = document.getElementById('compSaldar'); if (bS) bS.onclick = saldarCompartido;
+    body.querySelectorAll('[data-compborrar]').forEach(function (b) {
+      b.onclick = function () {
+        var cc = compartido(), id = b.getAttribute('data-compborrar');
+        var idx = cc.movs.findIndex(function (x) { return x.id === id; }); if (idx < 0) return;
+        var quitado = cc.movs.splice(idx, 1)[0];
+        guardar(); renderCompartido();
+        toastAccion('Borraste ' + (quitado.concepto || 'el movimiento'), 'Deshacer', function () { cc.movs.splice(idx, 0, quitado); guardar(); renderCompartido(); });
+      };
+    });
+  }
+  function modalCompartido(tipo) {
+    var c = compartido(), yo = yoIdx(), otro = 1 - yo;
+    var esPase = tipo === 'pase';
+    abrirModal('<h3>' + (esPase ? 'Pasé plata' : 'Gasto compartido') + '</h3>' +
+      '<p class="sub">' + (esPase ? 'Una transferencia entre ustedes dos.' : 'Algo que pagó uno de los dos.') + '</p>' +
+      '<div class="field"><label>' + (esPase ? 'Nota' : 'Qué fue') + '</label><input id="cConcepto" placeholder="' + (esPase ? 'opcional' : 'Ej: súper del sábado') + '"></div>' +
+      '<div class="field"><label>Monto</label><input id="cMonto" inputmode="numeric" placeholder="0"></div>' +
+      '<div class="field"><label>' + (esPase ? 'Quién le pasó a quién' : 'Quién pagó') + '</label><select id="cPago">' +
+        [yo, otro].map(function (p) { return '<option value="' + p + '">' + escapeHtml(esPase ? c.personas[p] + ' a ' + c.personas[1 - p] : c.personas[p]) + '</option>'; }).join('') +
+      '</select></div>' +
+      (esPase ? '' : '<div class="field"><label>Cómo se divide</label><select id="cReparto"><option value="mitad">A medias</option><option value="otro">Era todo del otro</option></select></div>') +
+      '<div class="field"><label>Nombres</label><div class="field-row" style="margin:0"><input id="cN0" value="' + escapeAttr(c.personas[0]) + '" aria-label="Primera persona"><input id="cN1" value="' + escapeAttr(c.personas[1]) + '" aria-label="Segunda persona"></div></div>' +
+      '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="mOk">Guardar</button></div>');
+    document.getElementById('mCancel').onclick = cerrarModal;
+    var inM = document.getElementById('cMonto');
+    inM.addEventListener('input', function () { inM.value = formatInput(parseNum(inM.value) || ''); });
+    (esPase ? inM : document.getElementById('cConcepto')).focus();
+    document.getElementById('mOk').onclick = function () {
+      var monto = parseNum(inM.value);
+      if (!(monto > 0)) { inM.focus(); return; }
+      var n0 = document.getElementById('cN0').value.trim(), n1 = document.getElementById('cN1').value.trim();
+      if (n0) c.personas[0] = n0; if (n1) c.personas[1] = n1;
+      var mv = { id: uid(), fecha: isoHoyApp(), tipo: esPase ? 'pase' : 'gasto', concepto: document.getElementById('cConcepto').value.trim() || null,
+        monto: monto, pago: parseInt(document.getElementById('cPago').value, 10) === 1 ? 1 : 0 };
+      if (!esPase) mv.reparto = document.getElementById('cReparto').value === 'otro' ? 'otro' : 'mitad';
+      c.movs.push(mv);
+      guardar(); cerrarModal(); renderCompartido();
+      toast('Listo · ' + textoSaldo(c, saldoCompartido()).replace(/&amp;/g, '&'));
+    };
+  }
+  function saldarCompartido() {
+    var c = compartido(), saldo = saldoCompartido();
+    if (Math.abs(saldo) < 1) return;
+    var deudor = saldo > 0 ? 1 : 0;
+    confirmar(escapeHtml(c.personas[deudor]) + ' le pasa ' + fmt(Math.abs(saldo)) + ' a ' + escapeHtml(c.personas[1 - deudor]) + ' y quedan a mano.', function () {
+      c.movs.push({ id: uid(), fecha: isoHoyApp(), tipo: 'pase', concepto: 'Saldaron', monto: Math.round(Math.abs(saldo)), pago: deudor });
+      guardar(); renderCompartido(); toast('Quedaron a mano');
+    }, 'Saldar');
+  }
+
+  // ---- Metas de ahorro ----
+  // { id, nombre, objetivo, fecha: 'YYYY-MM', ahorrado }
+  function renderMetas() {
+    var body = document.getElementById('metasBody'); if (!body) return;
+    var metas = estado.metas || [];
+    if (!metas.length) {
+      body.innerHTML = '<p class="empty-hint" style="padding:6px 0 10px">Poné un objetivo, por ejemplo el viaje a Mendoza, y te digo cuánto apartar por mes.</p>' +
+        '<button class="btng btn-sm" type="button" id="metaNueva">Nueva meta</button>';
+    } else {
+      var hoyK = mesActualKey();
+      body.innerHTML = metas.map(function (mt, i) {
+        var obj = Number(mt.objetivo) || 0, ah = Number(mt.ahorrado) || 0, falta = Math.max(0, obj - ah);
+        var pct = obj > 0 ? Math.min(100, Math.round(ah / obj * 100)) : 0;
+        var meses = mt.fecha ? Math.max(1, mesesEntre(hoyK, mt.fecha) + 1) : 0;
+        var detalle = falta <= 0 ? '¡Llegaste! 🎉'
+          : (mt.fecha ? (mesesEntre(hoyK, mt.fecha) < 0 ? 'La fecha ya pasó: faltan ' + fmt(falta)
+            : 'Apartá ' + fmt(Math.ceil(falta / meses)) + ' por mes hasta ' + mesKeyLabel(mt.fecha).toLowerCase()) : 'Faltan ' + fmt(falta));
+        return (i ? '<hr class="sep">' : '') + '<div class="meta-row"><div class="row" style="gap:8px"><button class="grow meta-nombre" type="button" data-metaedit="' + mt.id + '"><span class="rt">' + escapeHtml(mt.nombre) + '</span>' +
+          '<span class="rs"> · ' + fmt(ah) + ' de ' + fmt(obj) + '</span></button>' +
+          '<button class="fila-chip" type="button" data-metasumar="' + mt.id + '">Sumar</button></div>' +
+          '<div class="bar" style="margin:8px 0 6px"><i style="width:' + pct + '%;background:var(--okt)"></i></div>' +
+          '<div class="rs">' + pct + '% · ' + detalle + '</div></div>';
+      }).join('') + '<div style="padding-top:12px"><button class="btng btn-sm" type="button" id="metaNueva">Nueva meta</button></div>';
+    }
+    document.getElementById('metaNueva').onclick = function () { modalMeta(null); };
+    body.querySelectorAll('[data-metaedit]').forEach(function (b) { b.onclick = function () { modalMeta(b.getAttribute('data-metaedit')); }; });
+    body.querySelectorAll('[data-metasumar]').forEach(function (b) { b.onclick = function () { modalSumarMeta(b.getAttribute('data-metasumar')); }; });
+  }
+  function modalMeta(id) {
+    var mt = id ? (estado.metas || []).find(function (x) { return x.id === id; }) : null;
+    if (id && !mt) return;
+    abrirModal('<h3>' + (mt ? 'Editar meta' : 'Nueva meta de ahorro') + '</h3><p class="sub">Para qué estás juntando plata.</p>' +
+      '<div class="field"><label>Nombre</label><input id="mtNombre" placeholder="Ej: Viaje a Mendoza" value="' + escapeAttr(mt ? mt.nombre : '') + '"></div>' +
+      '<div class="field-row"><div class="field"><label>Cuánto necesitás</label><input id="mtObj" inputmode="numeric" placeholder="0" value="' + (mt && mt.objetivo ? formatInput(mt.objetivo) : '') + '"></div>' +
+      '<div class="field"><label>Para cuándo</label><input id="mtFecha" type="month" value="' + (mt && mt.fecha ? mt.fecha : '') + '"></div></div>' +
+      '<div class="field"><label>Lo que ya tenés juntado</label><input id="mtAh" inputmode="numeric" placeholder="0" value="' + (mt && mt.ahorrado ? formatInput(mt.ahorrado) : '') + '"></div>' +
+      '<div class="modal-actions">' + (mt ? '<button class="btn btn-ghost" id="mBorrar">Borrar</button>' : '<button class="btn btn-ghost" id="mCancel">Cancelar</button>') +
+      '<button class="btn btn-primary" id="mOk">Guardar</button></div>');
+    ['mtObj', 'mtAh'].forEach(function (k) { var el = document.getElementById(k); el.addEventListener('input', function () { el.value = formatInput(parseNum(el.value) || ''); }); });
+    var bc = document.getElementById('mCancel'); if (bc) bc.onclick = cerrarModal;
+    var bb = document.getElementById('mBorrar');
+    if (bb) bb.onclick = function () {
+      var idx = estado.metas.indexOf(mt); estado.metas.splice(idx, 1);
+      guardar(); cerrarModal(); renderMetas();
+      toastAccion('Borraste la meta ' + mt.nombre, 'Deshacer', function () { estado.metas.splice(idx, 0, mt); guardar(); renderMetas(); });
+    };
+    document.getElementById('mtNombre').focus();
+    document.getElementById('mOk').onclick = function () {
+      var nombre = document.getElementById('mtNombre').value.trim(), obj = parseNum(document.getElementById('mtObj').value);
+      if (!nombre) { document.getElementById('mtNombre').focus(); return; }
+      if (!(obj > 0)) { document.getElementById('mtObj').focus(); return; }
+      var f = document.getElementById('mtFecha').value;
+      var datos = { nombre: nombre, objetivo: obj, fecha: /^\d{4}-\d{2}$/.test(f) ? f : null, ahorrado: parseNum(document.getElementById('mtAh').value) || 0 };
+      if (mt) Object.assign(mt, datos);
+      else { if (!estado.metas) estado.metas = []; datos.id = uid(); estado.metas.push(datos); }
+      guardar(); cerrarModal(); renderMetas(); toast(mt ? 'Meta actualizada' : 'Meta creada');
+    };
+  }
+  function modalSumarMeta(id) {
+    var mt = (estado.metas || []).find(function (x) { return x.id === id; }); if (!mt) return;
+    var puedeCargar = mesActivo === mesActualKey();
+    abrirModal('<h3>Sumar a ' + escapeHtml(mt.nombre) + '</h3><p class="sub">Llevás ' + fmt(mt.ahorrado || 0) + ' de ' + fmt(mt.objetivo) + '.</p>' +
+      '<div class="field"><label>Cuánto apartaste</label><input id="msMonto" inputmode="numeric" placeholder="0"></div>' +
+      (puedeCargar ? '<label class="check-row"><input type="checkbox" id="msCargar" checked> Cargarlo también en Ahorro de este mes</label>' : '') +
+      '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="mOk">Sumar</button></div>');
+    var inM = document.getElementById('msMonto');
+    inM.addEventListener('input', function () { inM.value = formatInput(parseNum(inM.value) || ''); });
+    inM.focus();
+    document.getElementById('mCancel').onclick = cerrarModal;
+    document.getElementById('mOk').onclick = function () {
+      var monto = parseNum(inM.value); if (!(monto > 0)) { inM.focus(); return; }
+      mt.ahorrado = (Number(mt.ahorrado) || 0) + monto;
+      var ck = document.getElementById('msCargar');
+      if (ck && ck.checked) registrarCompra('ahorro', monto, 'Meta: ' + mt.nombre, null, isoHoyApp(), null, { origen: 'manual' });
+      guardar(); cerrarModal(); render(false);
+      toast(mt.ahorrado >= mt.objetivo ? '¡Llegaste a la meta ' + mt.nombre + '! 🎉' : 'Sumaste ' + fmt(monto) + ' a ' + mt.nombre);
+    };
+  }
+
+  // ---- Resumen del mes que cerró (sin IA: reglas simples, sin costo) ----
+  // Se ve en Inicio la primera semana del mes y se cierra con "Listo".
+  function resumenMesAnterior() {
+    var hoyK = mesActualKey(), k = mesAnteriorKey(hoyK), m = estado.meses[k];
+    if (!m) return null;
+    var ing = totalIngresos(k), gas = totalConsumo(k), cuotas = cuotasPagadas(k), ahorro = totalAhorro(k);
+    if (!(ing > 0 || gas > 0)) return null;
+    var lineas = [];
+    var queda = balanceMes(k);
+    lineas.push('Entraron ' + fmt(ing) + ', gastaste ' + fmt(gas) + (cuotas ? ' y pagaste ' + fmt(cuotas) + ' de cuotas' : '') +
+      (ahorro ? '. Apartaste ' + fmt(ahorro) + ' en ahorro' : '') + '. ' + (queda >= 0 ? 'Te sobraron ' + fmt(queda) : 'Te faltaron ' + fmt(-queda)) + '.');
+    var ant = mesAnteriorKey(k);
+    var a = gastosPorCategoria(k), b = estado.meses[ant] ? gastosPorCategoria(ant) : null;
+    if (b) {
+      var gasAnt = totalConsumo(ant);
+      if (gasAnt > 0) {
+        var pct = Math.round((gas - gasAnt) / gasAnt * 100);
+        lineas.push(Math.abs(pct) < 3 ? 'Gastaste casi lo mismo que en ' + nombreMesMin(ant) + '.'
+          : 'Gastaste ' + Math.abs(pct) + '% ' + (pct > 0 ? 'más' : 'menos') + ' que en ' + nombreMesMin(ant) + '.');
+      }
+      var cambios = CATEGORIAS.filter(function (c) { return c.id !== 'ahorro'; })
+        .map(function (c) { return { c: c, dif: (a[c.id] || 0) - (b[c.id] || 0) }; })
+        .filter(function (x) { return Math.abs(x.dif) > 0; })
+        .sort(function (x, y) { return Math.abs(y.dif) - Math.abs(x.dif); }).slice(0, 2);
+      if (cambios.length) lineas.push('Lo que más cambió: ' + cambios.map(function (x) {
+        return getCatNombre(x.c.id) + ' (' + (x.dif > 0 ? '+' : '-') + fmt(Math.abs(x.dif)) + ')';
+      }).join(' y ') + '.');
+    }
+    // Consejo: la categoría que más se pasó del presupuesto, o la que más creció
+    var consejo = '';
+    var pres = estado.presupuestos || {};
+    var pasadas = Object.keys(pres).filter(function (c) { return pres[c] > 0 && (a[c] || 0) > pres[c]; })
+      .sort(function (x, y) { return ((a[y] || 0) - pres[y]) - ((a[x] || 0) - pres[x]); });
+    if (pasadas.length) consejo = 'Te pasaste ' + fmt((a[pasadas[0]] || 0) - pres[pasadas[0]]) + ' en ' + getCatNombre(pasadas[0]) + '. Este mes probá ponerle un tope por semana.';
+    else if (queda > 0 && !ahorro) consejo = 'Te sobró plata y no apartaste nada: si separás una parte apenas cobrás, no se va en el día a día.';
+    else if (queda < 0) consejo = 'Gastaste más de lo que entró. Mirá Gastos fijos y suscripciones en Análisis para ver qué se puede recortar.';
+    return { k: k, lineas: lineas, consejo: consejo };
+  }
+  function renderResumenMes() {
+    var card = document.getElementById('resumenMesCard'); if (!card) return;
+    var hoy = new Date(), r = (hoy.getDate() <= 7 && mesActivo === mesActualKey()) ? resumenMesAnterior() : null;
+    var visto = null; try { visto = localStorage.getItem('mfResumenMesVisto'); } catch (e) {}
+    if (!r || visto === r.k) { card.hidden = true; return; }
+    card.hidden = false;
+    document.getElementById('resumenMesTit').textContent = 'Cómo te fue en ' + nombreMesMin(r.k);
+    document.getElementById('resumenMesBody').innerHTML = r.lineas.map(function (l) { return '<p class="resmes-l">' + escapeHtml(l) + '</p>'; }).join('') +
+      (r.consejo ? '<p class="resmes-l resmes-tip"><b>Consejo:</b> ' + escapeHtml(r.consejo) + '</p>' : '');
+    document.getElementById('resumenMesOk').onclick = function () {
+      try { localStorage.setItem('mfResumenMesVisto', r.k); } catch (e) {}
+      card.hidden = true;
+    };
+  }
+
+  // ---- Gastos en pesos de hoy (ajustados por una inflación mensual que carga el usuario) ----
+  function renderInflacion() {
+    var body = document.getElementById('inflacionBody'); if (!body) return;
+    var ipc = Number(estado.ipcMensual) || 0;
+    var hoyK = mesActualKey();
+    var keys = mesesOrdenados().filter(function (k) { return k <= hoyK && totalConsumo(k) > 0; }).slice(-6);
+    var btn = '<button class="btng btn-sm" type="button" id="ipcBtn">' + (ipc ? 'Cambiar inflación (' + String(ipc).replace('.', ',') + '% por mes)' : 'Cargar inflación mensual') + '</button>';
+    if (!ipc) {
+      body.innerHTML = '<p class="empty-hint" style="padding:4px 0 10px">Cargá la inflación mensual (el último dato del INDEC, por ejemplo) y te muestro tus gastos de cada mes en pesos de hoy, para saber si gastás más o es la suba de precios.</p>' + btn;
+    } else if (keys.length < 2) {
+      body.innerHTML = '<p class="empty-hint" style="padding:4px 0 10px">Hacen falta al menos dos meses con gastos para comparar.</p>' + btn;
+    } else {
+      var filas = keys.map(function (k) {
+        var nom = totalConsumo(k), n = Math.max(0, mesesEntre(k, hoyK));
+        return { k: k, nom: nom, hoy: nom * Math.pow(1 + ipc / 100, n) };
+      });
+      var max = Math.max.apply(null, filas.map(function (f) { return f.hoy; }));
+      var ult = filas[filas.length - 1], prev = filas[filas.length - 2];
+      var real = prev.hoy > 0 ? Math.round((ult.hoy - prev.hoy) / prev.hoy * 100) : 0;
+      var enCurso = ult.k === hoyK;
+      var html = '<div class="rs" style="padding-bottom:8px">' + (enCurso
+        ? mesKeyLabel(ult.k) + ' sigue en curso, así que todavía va a subir.'
+        : 'En pesos de hoy, ' + nombreMesMin(ult.k) + ' te salió ' + (Math.abs(real) < 2 ? 'casi igual que ' : Math.abs(real) + '% ' + (real > 0 ? 'más caro que ' : 'más barato que ')) + nombreMesMin(prev.k) + '.') + '</div>';
+      html += filas.map(function (f) {
+        return '<div class="infl-row"><span class="infl-mes">' + mesKeyLabel(f.k).split(' ')[0].slice(0, 3) + '</span>' +
+          '<div class="bar grow"><i style="width:' + Math.round(f.hoy / max * 100) + '%;background:var(--accent)"></i></div>' +
+          '<span class="infl-val"><b>' + fmt(f.hoy) + '</b><br><span class="rs">' + (f.k === hoyK ? 'en curso' : 'eran ' + fmt(f.nom)) + '</span></span></div>';
+      }).join('');
+      body.innerHTML = html + '<p class="note" style="margin:8px 0 10px">Sin ahorro ni cuotas. Es una estimación con la misma inflación para todos los meses.</p>' + btn;
+    }
+    document.getElementById('ipcBtn').onclick = function () {
+      abrirModal('<h3>Inflación mensual</h3><p class="sub">El porcentaje de suba de precios de un mes. Se usa solo para esta comparación.</p>' +
+        '<div class="field"><label>Porcentaje por mes</label><input id="ipcIn" inputmode="decimal" placeholder="Ej: 2,5" value="' + (ipc ? String(ipc).replace('.', ',') : '') + '"></div>' +
+        '<div class="modal-actions"><button class="btn btn-ghost" id="mCancel">' + (ipc ? 'Quitar' : 'Cancelar') + '</button><button class="btn btn-primary" id="mOk">Guardar</button></div>');
+      document.getElementById('ipcIn').focus();
+      document.getElementById('mCancel').onclick = function () {
+        if (ipc) { delete estado.ipcMensual; guardar(); renderInflacion(); }
+        cerrarModal();
+      };
+      document.getElementById('mOk').onclick = function () {
+        var v = parseFloat(String(document.getElementById('ipcIn').value || '').replace(/[^0-9,.]/g, '').replace(',', '.'));
+        if (!(v > 0 && v < 100)) { document.getElementById('ipcIn').focus(); return; }
+        estado.ipcMensual = Math.round(v * 100) / 100; guardar(); cerrarModal(); renderInflacion();
+      };
+    };
+  }
+
+  function renderFuncionesNuevas() {
+    renderVencimientos();
+    renderMetas();
+    renderCompartido();
+    renderResumenMes();
+    renderEstrategiaDeudas();
   }
 
   // ---- Página de Historial (movimientos de todos los meses, con filtros) ----
@@ -4443,6 +4868,7 @@
     renderEficiencia();
     renderPendientes();
     renderComparacionMeses();
+    renderInflacion();
   }
 
   // Los dos números clave de arriba de Análisis: lo que te queda y el gasto promedio por día
@@ -5431,6 +5857,10 @@
         '<div class="field"><label>De cuántas</label><input id="dCuotaTot" inputmode="numeric" placeholder="opcional" value="' + (d && d.cuotaTotal ? d.cuotaTotal : '') + '"></div>' +
       '</div>' +
       '<div class="field"><label>Cuánto pagás por mes</label><input id="dCuotaMes" inputmode="numeric" placeholder="0" value="' + vNum('cuotaMensual') + '"></div>' +
+      '<div class="field-row">' +
+        '<div class="field"><label>Interés anual (%)</label><input id="dTasa" inputmode="decimal" placeholder="opcional" value="' + (d && d.tasa ? String(d.tasa).replace('.', ',') : '') + '"></div>' +
+        '<div class="field"><label>Día de vencimiento</label><input id="dVence" inputmode="numeric" placeholder="opcional" value="' + (d && d.vence ? d.vence : '') + '"></div>' +
+      '</div>' +
       '<div class="field"><label>Color de la tarjeta</label><div class="color-pick" role="radiogroup" aria-label="Color de la tarjeta">' +
         WALLET_TONOS.map(function (t) {
           var sel = t === colorElegido;
@@ -5461,14 +5891,23 @@
         cuotaMensual: parseNum(document.getElementById('dCuotaMes').value),
         color: colorElegido
       };
+      // Opcionales: la tasa (TNA %) ordena qué deuda conviene adelantar; el día arma el calendario de vencimientos
+      var tasa = parseFloat(String(document.getElementById('dTasa').value || '').replace(/[^0-9,.]/g, '').replace(',', '.'));
+      var vence = parseInt(document.getElementById('dVence').value, 10);
+      tasa = tasa > 0 && tasa < 1000 ? Math.round(tasa * 100) / 100 : null;
+      vence = vence >= 1 && vence <= 31 ? vence : null;
       if (edit) {
         d.nombre = datos.nombre; d.saldo = datos.saldo;
         d.cuotaActual = datos.cuotaActual; d.cuotaTotal = datos.cuotaTotal;
         d.cuotaMensual = datos.cuotaMensual;
         d.color = datos.color;
+        if (tasa) d.tasa = tasa; else delete d.tasa;
+        if (vence) d.vence = vence; else delete d.vence;
         if (!(d.cuotaActual && d.cuotaTotal && d.cuotaActual >= d.cuotaTotal)) d.activa = true;
       } else {
         datos.id = uid(); datos.activa = true;
+        if (tasa) datos.tasa = tasa;
+        if (vence) datos.vence = vence;
         estado.deudas.push(datos);
       }
       guardar(); cerrarModal(); render(false); toast(edit ? 'Deuda actualizada' : 'Deuda agregada');
@@ -5833,6 +6272,10 @@
       marcarNavActivo('deudas');
       var pend = document.getElementById('deudasPendBody');
       if (pend) setTimeout(function () { pend.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
+    };
+    document.getElementById('fabPase').onclick = function () {
+      fabAbierto(false);
+      modalCompartido('pase');
     };
     document.getElementById('menuBtn').onclick = modalMenu;
     document.getElementById('ajPresBtn').onclick = function () {
