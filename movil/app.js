@@ -2885,14 +2885,36 @@
   // Cuotas activas que todavía no se marcaron pagadas en el mes k. En un mes ya cerrado no se cuentan:
   // esa plata no se va a pagar "en ese mes".
   function cuotasPendientesMes(k) {
-    if (k < mesActualKey()) return { total: 0, cant: 0 };
-    var pagos = pagosDelMes(k), total = 0, cant = 0;
+    if (k < mesActualKey()) return { total: 0, cant: 0, items: [] };
+    var pagos = pagosDelMes(k), total = 0, cant = 0, items = [];
     estado.deudas.forEach(function (d) {
-      if (d.activa !== false && !pagos[d.id] && (Number(d.cuotaMensual) || 0) > 0) { total += Number(d.cuotaMensual) || 0; cant++; }
+      if (d.activa !== false && !pagos[d.id] && (Number(d.cuotaMensual) || 0) > 0) {
+        total += Number(d.cuotaMensual) || 0; cant++;
+        items.push({ nombre: d.nombre || 'Cuota', monto: Number(d.cuotaMensual) || 0 });
+      }
     });
-    return { total: total, cant: cant };
+    return { total: total, cant: cant, items: items };
   }
-  // Lo que de verdad queda: ingresos - gastos - cuotas pagadas - cuotas que faltan pagar este mes
+  // Gastos fijos (alquiler, luz, filas con monto sin compras) que todavía no se marcaron "Pagado" en el mes k.
+  // Igual que con las cuotas, en un mes ya cerrado no se cuentan: ahí todo se toma como hecho.
+  function fijosPendientesMes(k) {
+    var vacio = { total: 0, cant: 0, ahorro: 0, items: [] };
+    var m = estado.meses[k];
+    if (k < mesActualKey() || !m) return vacio;
+    var cpf = comprasPorFila(m), total = 0, cant = 0, ahorro = 0, items = [];
+    (m.gastos || []).forEach(function (g) {
+      if (!esGastoFijo(g, cpf[g.id]) || g.pagado) return;
+      var monto = Number(g.monto) || 0;
+      total += monto; cant++;
+      if (g.categoria === 'ahorro') ahorro += monto;
+      items.push({ nombre: g.nombre || getCatNombre(g.categoria), monto: monto });
+    });
+    return { total: total, cant: cant, ahorro: ahorro, items: items };
+  }
+  // La plata que tenés hoy: lo que entró menos lo que ya gastaste y ya pagaste.
+  // Las cuotas y los gastos fijos que todavía no pagaste NO se restan (eso lo muestra "Pagando todo").
+  function plataActualMes(k) { return balanceMes(k) + fijosPendientesMes(k).total; }
+  // Lo que queda si pagás todo lo del mes: ingresos - gastos (fijos incluidos, pagados o no) - cuotas pagadas - cuotas que faltan
   function balanceReal(k) { return balanceMes(k) - cuotasPendientesMes(k).total; }
   // Compras del día a día (movimientos) sin lo que fue a ahorro
   function movsConsumo(k) {
@@ -3047,14 +3069,22 @@
 
   // Resumen del mes (hero de Inicio), totales de Gastos y totales de Deudas.
   // Mismos números de siempre; solo cambia dónde y cómo se muestran.
+  // "Hoy" (plata que tenés) o "Pagando todo" (simulación). Arranca siempre en "Hoy" y no se guarda.
+  var heroSimular = false;
   function updateKPIs(animate) {
     var ing = totalIngresos(mesActivo);
     var gas = totalGastos(mesActivo);
     var pagadas = cuotasPagadas(mesActivo);   // cuotas que YA marcaste pagadas este mes
     var cuotasTotales = totalCuotasDeuda();    // obligación mensual total (informativo)
     var faltan = cuotasPendientesMes(mesActivo); // cuotas que todavía hay que pagar este mes
+    var fijosF = fijosPendientesMes(mesActivo);  // gastos fijos sin marcar "Pagado"
     var ahorro = totalAhorro(mesActivo), consumo = gas - ahorro;
-    var bal = ing - gas - pagadas - faltan.total;
+    var pendiente = faltan.total + fijosF.total;
+    if (pendiente <= 0) heroSimular = false;
+    var sim = heroSimular;
+    // Hoy: solo lo que ya salió. Pagando todo: también las cuotas y los fijos que faltan.
+    var ahorroHecho = ahorro - fijosF.ahorro, consumoHecho = consumo - (fijosF.total - fijosF.ahorro);
+    var bal = sim ? (ing - gas - pagadas - faltan.total) : (ing - (gas - fijosF.total) - pagadas);
     var pct = ing > 0 ? Math.round(((ing - bal) / ing) * 100) : 0;
 
     // Gastos: totales del mes
@@ -3064,9 +3094,22 @@
     var dTot = document.getElementById('deudaTotalVal'); if (dTot) dTot.textContent = fmt(totalDeuda());
     var dMes = document.getElementById('deudaMesVal'); if (dMes) dMes.textContent = fmt(cuotasTotales);
 
-    // Hero: balance del mes
+    // Selector Hoy / Pagando todo (solo si hay algo sin pagar en el mes)
+    var simTg = document.getElementById('heroSimToggle');
+    if (simTg) {
+      simTg.hidden = pendiente <= 0;
+      simTg.querySelectorAll('[data-sim]').forEach(function (b) {
+        var on = (b.getAttribute('data-sim') === '1') === sim;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+
+    // Hero: la plata que tenés (o la que te quedaría pagando todo)
     var pos = bal >= 0;
-    document.getElementById('heroBalLabel').textContent = pos ? (faltan.total > 0 ? 'Te queda, ya descontadas las cuotas' : 'Te queda este mes') : 'Te pasaste este mes';
+    document.getElementById('heroBalLabel').textContent = sim
+      ? (pos ? 'Si pagás todo lo del mes, te quedan' : 'Si pagás todo lo del mes, te faltan')
+      : (pos ? 'Tu plata hoy' : 'Gastaste más de lo que entró');
     var heroVal = document.getElementById('heroBalVal');
     heroVal.style.color = pos ? '' : 'var(--badt)';
     // en déficit mostramos el signo menos: -$ 37.907
@@ -3082,25 +3125,55 @@
     var eyeBtn = document.getElementById('heroEyeBtn');
     eyeBtn.title = saldoOculto ? 'Mostrar saldo' : 'Ocultar saldo';
     eyeBtn.setAttribute('aria-label', eyeBtn.title);
-    // Barra de avance: cuánto de los ingresos ya se fue (gastos + cuotas pagadas)
+    // Barra de avance: cuánto de los ingresos ya se fue (o se iría pagando todo)
     var fill = document.getElementById('heroBarFill');
     if (fill) {
       fill.style.width = Math.min(100, pct) + '%';
       fill.style.background = pct > 100 ? 'var(--bad)' : (pct >= 75 ? 'var(--warn)' : 'var(--accent)');
     }
+    var salidas = sim ? (consumo + pagadas + faltan.total) : (consumoHecho + pagadas);
     var hIng = document.getElementById('heroIng'); if (hIng) hIng.textContent = saldoOculto ? '$ ••••••' : fmt(ing);
-    var hGas = document.getElementById('heroGas'); if (hGas) hGas.textContent = saldoOculto ? '$ ••••••' : fmt(consumo + pagadas);
-    var hGasLab = document.getElementById('heroGasLab'); if (hGasLab) hGasLab.textContent = pagadas > 0 ? 'Gastos y cuotas' : 'Gastos';
+    var hGas = document.getElementById('heroGas'); if (hGas) hGas.textContent = saldoOculto ? '$ ••••••' : fmt(salidas);
+    var hGasLab = document.getElementById('heroGasLab');
+    if (hGasLab) hGasLab.textContent = sim ? 'Gastos y cuotas, todo pago' : (pagadas > 0 ? 'Gastos y cuotas pagadas' : 'Gastos');
     document.getElementById('heroBalDelta').innerHTML = ing > 0
-      ? '<span>Ya usaste el ' + pct + '% de lo que ingresó</span><span></span>'
+      ? '<span>' + (sim ? 'Pagando todo usarías el ' + pct + '% de lo que ingresó' : 'Ya usaste el ' + pct + '% de lo que ingresó') + '</span><span></span>'
       : '<span>Todavía no cargaste ingresos este mes</span><span></span>';
     var desg = document.getElementById('heroDesglose');
     if (desg) {
-      var partesD = [fmt(consumo) + ' en gastos'];
-      if (pagadas > 0) partesD.push(fmt(pagadas) + ' en cuotas pagadas');
-      if (faltan.total > 0) partesD.push(fmt(faltan.total) + ' de ' + faltan.cant + (faltan.cant === 1 ? ' cuota que falta pagar' : ' cuotas que faltan pagar'));
-      if (ahorro > 0) partesD.push(fmt(ahorro) + ' apartados en ahorro');
+      var partesD = [];
+      if (sim) {
+        partesD.push(fmt(consumo) + ' en gastos');
+        if (pagadas + faltan.total > 0) partesD.push(fmt(pagadas + faltan.total) + ' en cuotas');
+        if (ahorro > 0) partesD.push(fmt(ahorro) + ' apartados en ahorro');
+      } else {
+        partesD.push(fmt(consumoHecho) + ' en gastos');
+        if (pagadas > 0) partesD.push(fmt(pagadas) + ' en cuotas pagadas');
+        if (ahorroHecho > 0) partesD.push(fmt(ahorroHecho) + ' apartados en ahorro');
+        if (pendiente > 0) {
+          var que = [];
+          if (faltan.cant) que.push(faltan.cant + (faltan.cant === 1 ? ' cuota' : ' cuotas'));
+          if (fijosF.cant) que.push(fijosF.cant + (fijosF.cant === 1 ? ' gasto fijo' : ' gastos fijos'));
+          partesD.push('falta pagar ' + fmt(pendiente) + ' (' + que.join(' y ') + ')');
+        }
+      }
       desg.textContent = saldoOculto ? '' : partesD.join(' · ');
+    }
+    // Lista de lo que se simula pagar
+    var simBox = document.getElementById('heroSim');
+    if (simBox) {
+      if (!sim || saldoOculto) { simBox.hidden = true; simBox.innerHTML = ''; }
+      else {
+        var hs = '<div class="hero-sim-row tot ini"><span class="grow">Tu plata hoy</span><b>' + fmt(ing - (gas - fijosF.total) - pagadas) + '</b></div>' +
+          '<div class="hero-sim-tit">Lo que falta pagar este mes</div>';
+        faltan.items.concat(fijosF.items).forEach(function (it, i) {
+          var tipo = i < faltan.items.length ? 'Cuota' : 'Gasto fijo';
+          hs += '<div class="hero-sim-row"><span class="grow">' + escapeHtml(it.nombre) + ' <small>' + tipo + '</small></span><b>− ' + fmt(it.monto) + '</b></div>';
+        });
+        hs += '<div class="hero-sim-row tot fin"><span class="grow">' + (pos ? 'Te quedan' : 'Te faltan') + '</span><b' + (pos ? '' : ' style="color:var(--badt)"') + '>' + fmt(Math.abs(bal)) + '</b></div>';
+        simBox.innerHTML = hs;
+        simBox.hidden = false;
+      }
     }
     var pron = document.getElementById('heroPronostico');
     if (pron) {
@@ -6363,6 +6436,12 @@
     document.getElementById('heroBackup').onclick = modalMenu;
     document.getElementById('heroScanQR').onclick = abrirEscanerQR;
     document.getElementById('heroAddGasto').onclick = function () { modalGasto(); };
+    document.querySelectorAll('#heroSimToggle [data-sim]').forEach(function (b) {
+      b.onclick = function () {
+        heroSimular = b.getAttribute('data-sim') === '1';
+        updateKPIs(true);
+      };
+    });
     document.getElementById('heroEyeBtn').onclick = function () {
       saldoOculto = !saldoOculto;
       localStorage.setItem('misFinanzas_saldoOculto', saldoOculto ? '1' : '0');

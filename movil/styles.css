@@ -985,6 +985,20 @@ svg { flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { .tick-chart i, .dotgrid i, .ruler-m { animation: none !important; transition: none !important; } }
 
 /* Pronóstico de fin de mes en Inicio (14/12/2026) */
+/* Inicio: selector Hoy / Pagando todo y lista de lo que falta pagar (20/12/2026) */
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 10px; flex-wrap: wrap; }
+.hero-top #heroBalLabel { flex: 1 1 140px; min-width: 0; }
+.hero-simtg[hidden] { display: none; }
+.hero-simtg .sgb { height: 28px; padding: 0 11px; }
+.hero-sim { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 18px; background: var(--track); border: 1px solid var(--glassb); }
+.hero-sim[hidden] { display: none; }
+.hero-sim-tit { font-size: 12px; font-weight: 700; color: var(--muted); }
+.hero-sim-row { display: flex; align-items: baseline; gap: 10px; font-size: 13px; font-weight: 600; }
+.hero-sim-row small { font-size: 11px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+.hero-sim-row b { font-weight: 800; color: var(--badt); white-space: nowrap; }
+.hero-sim-row.tot b { color: inherit; }
+.hero-sim-row.ini { color: var(--muted); padding-bottom: 6px; border-bottom: 1px solid var(--glassb); }
+.hero-sim-row.fin { border-top: 1px solid var(--glassb); padding-top: 6px; margin-top: 2px; font-weight: 800; }
 .hero-pron { font-size: 13px; font-weight: 600; color: var(--muted); line-height: 1.4; margin-top: 8px; }
 .hero-pron b { font-weight: 800; }
 
