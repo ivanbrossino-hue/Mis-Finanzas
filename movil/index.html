@@ -62,7 +62,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link rel="stylesheet" href="styles.css?v=56">
+<link rel="stylesheet" href="styles.css?v=57">
 <link rel="stylesheet" href="asistente.css?v=2">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <style>
@@ -185,7 +185,13 @@
         <div class="desk-row r1">
         <section class="card hero" id="heroCard">
           <div class="hero-glow"></div>
-          <div class="sub" id="heroBalLabel" style="font-size:14px">Te queda este mes</div>
+          <div class="hero-top">
+            <div class="sub" id="heroBalLabel" style="font-size:14px">Tu plata hoy</div>
+            <div class="sg hero-simtg" id="heroSimToggle" hidden role="group" aria-label="Ver la plata de hoy o pagando todo">
+              <button class="sgb active" data-sim="0" type="button" aria-pressed="true">Hoy</button>
+              <button class="sgb" data-sim="1" type="button" aria-pressed="false">Pagando todo</button>
+            </div>
+          </div>
           <div class="hero-val">
             <h2 class="hero-num" id="heroBalVal" data-raw="0">$ 0</h2>
             <button class="hero-eye" id="heroEyeBtn" type="button" title="Ocultar saldo" aria-label="Ocultar saldo">
@@ -201,6 +207,7 @@
             <div class="hero-delta" id="heroBalDelta"></div>
           </div>
           <div class="k-sub" id="heroDesglose"></div>
+          <div class="hero-sim" id="heroSim" hidden></div>
           <div class="hero-pron" id="heroPronostico" hidden></div>
           <div class="hero-actions">
             <button class="btnp" id="heroAddGasto" type="button">
@@ -908,7 +915,7 @@
 <script src="asistente-avatar.js?v=1"></script>
 <script src="asistente-datos.js?v=1"></script>
 <script src="asistente-adjuntos.js?v=1"></script>
-<script src="app.js?v=65"></script>
+<script src="app.js?v=66"></script>
 <script src="asistente-chat.js?v=1"></script>
 <script src="asistente.js?v=9"></script>
 <script>
