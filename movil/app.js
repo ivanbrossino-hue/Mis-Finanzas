@@ -3164,12 +3164,13 @@
     if (simBox) {
       if (!sim || saldoOculto) { simBox.hidden = true; simBox.innerHTML = ''; }
       else {
-        var hs = '<div class="hero-sim-tit">Lo que falta pagar este mes</div>';
+        var hs = '<div class="hero-sim-row tot ini"><span class="grow">Tu plata hoy</span><b>' + fmt(ing - (gas - fijosF.total) - pagadas) + '</b></div>' +
+          '<div class="hero-sim-tit">Lo que falta pagar este mes</div>';
         faltan.items.concat(fijosF.items).forEach(function (it, i) {
           var tipo = i < faltan.items.length ? 'Cuota' : 'Gasto fijo';
           hs += '<div class="hero-sim-row"><span class="grow">' + escapeHtml(it.nombre) + ' <small>' + tipo + '</small></span><b>− ' + fmt(it.monto) + '</b></div>';
         });
-        hs += '<div class="hero-sim-row tot"><span class="grow">Tu plata hoy</span><b>' + fmt(ing - (gas - fijosF.total) - pagadas) + '</b></div>';
+        hs += '<div class="hero-sim-row tot fin"><span class="grow">' + (pos ? 'Te quedan' : 'Te faltan') + '</span><b' + (pos ? '' : ' style="color:var(--badt)"') + '>' + fmt(Math.abs(bal)) + '</b></div>';
         simBox.innerHTML = hs;
         simBox.hidden = false;
       }
